@@ -1,0 +1,11 @@
+{
+  "http": { "surface": "Express", "port": 3050, "start": "node dist/server.js" },
+  "docker": {
+    "file": "Dockerfile",
+    "cmd": "node dist/server.js",
+    "healthcheck": "GET /api/ready",
+    "python": "venv from requirements.txt; PATH=/app/venv/bin"
+  },
+  "railway": { "file": "railway.json", "builder": "DOCKERFILE" },
+  "render": { "file": "render.yaml", "startCommand": "node dist/server.js" }
+}

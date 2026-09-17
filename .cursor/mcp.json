@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "agent-pipeline": {
+      "command": "node",
+      "args": [
+        "/Users/adminuser/.devin/extensions/cemkurtulus.agent-pipeline-0.0.1-universal/dist/mcp/server.js"
+      ],
+      "env": {
+        "AGENT_PIPELINE_WORKSPACE": "/Users/adminuser/r"
+      }
+    }
+  }
+}

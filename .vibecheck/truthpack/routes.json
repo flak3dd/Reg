@@ -1,0 +1,23 @@
+{
+  "api": {
+    "checkout": {
+      "status": { "method": "GET", "path": "/api/checkout/status", "auth": true },
+      "start": { "method": "POST", "path": "/api/checkout/start", "auth": true, "body": { "plates": "string?", "term": "number=12", "headless": "boolean=true" } },
+      "stop": { "method": "POST", "path": "/api/checkout/stop", "auth": true },
+      "provide-card": { "method": "POST", "path": "/api/checkout/provide-card", "auth": true },
+      "pending": { "method": "GET", "path": "/api/checkout/pending", "auth": true },
+      "authorize": { "method": "POST", "path": "/api/checkout/authorize", "auth": true },
+      "history": { "method": "GET", "path": "/api/checkout/history", "auth": true, "notes": "Database Checkout Logs; full PAN, CVV stripped" },
+      "logs": { "method": "GET", "path": "/api/checkout/logs", "auth": true }
+    },
+    "payment-flow": {
+      "status": { "method": "GET", "path": "/api/payment-flow/status", "auth": true },
+      "config": { "method": "GET", "path": "/api/payment-flow/config", "auth": true },
+      "config_update": { "method": "POST", "path": "/api/payment-flow/config", "auth": true },
+      "start": { "method": "POST", "path": "/api/payment-flow/start", "auth": true, "body": { "stages": "object?", "term": "number=12", "headless": "boolean=true", "maxHits": "number=3", "plates": "string?", "cards": "string?" } },
+      "stop": { "method": "POST", "path": "/api/payment-flow/stop", "auth": true }
+    },
+    "other": ["/api/ppsr/*", "/api/screenshots", "/api/bpoint/*", "/api/rego/*"]
+  },
+  "notes": "Checkout routes control interactive WA rego payment. Full Flow (/api/payment-flow/*) chains scan → checkout → bridge → bpoint → ppsr. term supports 3,6,12."
+}

@@ -1,0 +1,20 @@
+{
+  "waCheckoutResult": {
+    "plate": "string",
+    "timestamp": "ISO",
+    "status": "CheckoutStatus",
+    "card_number": "string? (full PAN persisted for Database Checkout Logs; vault/queue APIs still last4)",
+    "card_last4": "string?",
+    "card_expiry": "string? (MM/YY)",
+    "card_cvv": "never persisted",
+    "cardholder_name": "string?",
+    "screenshot": "string?",
+    "search_url": "string?",
+    "payment_url": "string?",
+    "submitted": "boolean",
+    "outcome_reason": "string?",
+    "total_time": "string?"
+  },
+  "termConfig": { "term": "number (3|6|12)" },
+  "pendingPayment": { "plate": "string", "timestamp": "number" }
+}

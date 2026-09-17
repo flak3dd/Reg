@@ -1,0 +1,12 @@
+{
+  "appErrors": [
+    { "code": "PROCEED_NOT_FOUND", "class": "CheckoutStepError", "http": null, "message": "Could not find Proceed button after search" },
+    { "code": "SEARCH_BUTTON_NOT_FOUND", "class": "CheckoutStepError", "message": "Search button not found" },
+    { "code": "CONTINUE_NOT_FOUND", "class": "CheckoutStepError" },
+    { "code": "PAYMENT_BUTTON_NOT_FOUND", "class": "CheckoutStepError" },
+    { "code": "FORM_NOT_FOUND", "class": "CheckoutStatus", "mappedTo": "FORM_NOT_FOUND" }
+  ],
+  "checkoutStatuses": ["SUCCESS", "FAILED", "SUBMIT_NOT_CONFIRMED", "FORM_NOT_FOUND", "UNKNOWN"],
+  "suggestedNew": ["NO_PAYMENT_REQUIRED", "SKIPPED_STALE"],
+  "logLevels": ["info", "success", "warning", "error", "debug", "section"]
+}

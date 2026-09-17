@@ -1,0 +1,13 @@
+{
+  "login": {
+    "request": { "password": "string" },
+    "success": { "success": true },
+    "failure": { "success": false, "error": "string" }
+  },
+  "ready": { "response": { "status": "ready" } },
+  "health": { "response": { "status": "healthy" } },
+  "checkoutStatus": { "auth": true, "notes": "pending + logs; card objects last4-only via redactCardForClient" },
+  "checkoutHistory": { "auth": true, "notes": "Database Checkout Logs; full PAN via redactCardForClient keepPan, CVV stripped" },
+  "bpointResults": { "auth": true, "notes": "Database BPoint Logs; full PAN via redactCardForClient keepPan, CVV stripped" },
+  "vinResults": { "auth": true, "notes": "Database VIN logs; full PAN via redactCardForClient keepPan, CVV stripped" }
+}

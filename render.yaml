@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: rego-ppsr-dashboard
+    env: docker
+    dockerfilePath: Dockerfile
+    plan: standard
+    startCommand: node dist/server.js
+    numReplicas: 1
+    disk:
+      name: data-volume
+      mountPath: /app/data
+      sizeGB: 1

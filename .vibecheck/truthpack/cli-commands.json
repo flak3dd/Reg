@@ -1,0 +1,11 @@
+{
+  "npm": {
+    "dev": { "cmd": "npm run dev", "runs": "tsx src/server.ts" },
+    "build": { "cmd": "npm run build", "runs": "tsc" },
+    "start": { "cmd": "npm start", "runs": "node dist/server.js" },
+    "test": { "cmd": "npm test", "runs": "vitest run" }
+  },
+  "scripts": {
+    "run_checkout": { "path": "scripts/run_checkout.sh", "notes": "Root stub forwards here" }
+  }
+}

@@ -1,0 +1,47 @@
+# Secrets, credentials, local env
+.env
+.env.*
+*.env
+**/*.env
+
+# Card dumps and vaults (never bake into image layers)
+data/
+results/
+logs/
+screenshots/
+**/vaults/
+**/vault/
+*vault*
+cards*.txt
+**/cards*.txt
+**/input_cards.txt
+**/cards_queue.txt
+extracted_cards.txt
+new.txt
+cookies.txt
+
+# Local Python / Node artefacts
+node_modules/
+venv/
+**/venv/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+dist/
+
+# Dev / agent / VCS noise
+.git/
+.github/
+.vibecheck/
+.claude/
+.cursor/
+.grok/
+**/.DS_Store
+*.log
+server.log
+rego_finder.log
+
+# Local design assets / certs / catalogs not needed in the image
+docs/
+config/
+bpoint/*.md

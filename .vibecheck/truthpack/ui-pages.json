@@ -1,0 +1,15 @@
+{
+  "modules": {
+    "mod-checkout": {
+      "title": "Interactive Checkout",
+      "description": "Automated checkout with manual card intervention support.",
+      "termOptions": [3, 6, 12],
+      "defaultTerm": 12,
+      "controls": ["headless-toggle", "plates-input", "term-select", "start", "stop", "card-form for pending"]
+    }
+  },
+  "routes": {
+    "/": "public/index.html with mod-checkout"
+  },
+  "notes": "Term 3 months supported and tested in flow via getSelectedTerm + radio index 0."
+}

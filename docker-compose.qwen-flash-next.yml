@@ -1,0 +1,84 @@
+# RadixArk Qwen3.8-Flash-Next-NVFP4 + PLE mmap (blazux qwen38-flash-dgx) on GB10.
+# Served as qwen-abliterated on :8000 for UI compatibility.
+services:
+  qwen-abliterated:
+    image: ${IMAGE:-qwen38-flash-dgx}
+    container_name: qwen-abliterated
+    restart: unless-stopped
+    ipc: host
+    shm_size: "16gb"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    ports:
+      - "${PORT:-8000}:8000"
+    volumes:
+      - ${HF_CACHE:-/home/flak3dd/.cache/huggingface}:/hf:ro
+      - vllm-compile-cache:/root/.cache/vllm
+      - flashinfer-compile-cache:/root/.cache/flashinfer
+    environment:
+      HF_HOME: /hf
+      HF_HUB_OFFLINE: "1"
+      VLLM_PLE_MMAP: "1"
+      VLLM_PLE_MMAP_WORKERS: ${WORKERS:-32}
+      VLLM_PLE_MMAP_PREWARM: ${PREWARM:-1}
+      VLLM_PLE_MMAP_MADVISE: ${MADVISE:-random}
+      VLLM_PLE_MMAP_FAST_ROWS: ${FAST_ROWS:-0}
+      VLLM_QSA_DET_TOPK: "1"
+      VLLM_QSA_DET_LIB: "/opt/llm/kernel-det/_C_det.so"
+      VLLM_QSA_EXACT_TOPK: "0"
+      VLLM_MTP_DRAFT_VOCAB: "/opt/llm/draft_vocab_65536.npy"
+      VLLM_USE_FLASHINFER_SAMPLER: "1"
+      VLLM_ALLOW_LONG_MAX_MODEL_LEN: ${ALLOW_LONG:-0}
+      CUTE_DSL_ARCH: sm_121a
+    # ENTRYPOINT is already vllm serve — first arg is the snapshot path.
+    command:
+      - ${SNAP_IN:?set SNAP_IN to HF snapshot path inside /hf}
+      - --served-model-name
+      - ${SERVED_NAME:-qwen-abliterated}
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --load-format
+      - safetensors
+      - --max-model-len
+      - "${CTX:-65536}"
+      - --max-num-seqs
+      - "${SEQS:-8}"
+      - --gpu-memory-utilization
+      - "${GPU_MEM:-0.80}"
+      - --enable-prefix-caching
+      - --enable-chunked-prefill
+      - --max-num-batched-tokens
+      - "8192"
+      - -cc.cudagraph_mode=PIECEWISE
+      - -cc.splitting_ops=["vllm::unified_attention_with_output","vllm::unified_mla_attention_with_output","vllm::mamba_mixer2","vllm::mamba_mixer","vllm::short_conv","vllm::qwen3_8_flash_next_ple_short_conv","vllm::qwen3_8_flash_next_qsa_with_output","vllm::linear_attention","vllm::qwen_gdn_attention_core","vllm::qwen_gdn_attention_core_fused_norm_packed","vllm::sparse_attn_indexer","vllm::ple_mmap_lookup"]
+      - --block-size
+      - "${BLOCK_SIZE:-16}"
+      - --no-enable-flashinfer-autotune
+      - --kv-cache-dtype
+      - "${KV_CACHE_DTYPE:-fp8}"
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - qwen3_coder
+      - --reasoning-parser
+      - qwen3
+      - --speculative-config
+      - '{"method":"mtp","num_speculative_tokens":2}'
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/v1/models || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 900s
+
+volumes:
+  vllm-compile-cache:
+    name: qwen38-flash-vllm-cache
+  flashinfer-compile-cache:
+    name: qwen38-flash-flashinfer-cache

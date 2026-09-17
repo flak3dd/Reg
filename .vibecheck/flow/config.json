@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "projectName": "r",
+  "userName": "developer",
+  "skillLevel": "intermediate",
+  "outputFolder": ".vibecheck/flow",
+  "planningArtifacts": ".vibecheck/flow/planning-artifacts",
+  "implementationArtifacts": ".vibecheck/flow/implementation-artifacts",
+  "installedAt": "2026-06-02T09:57:06.808Z",
+  "ide": [
+    "claude-code"
+  ]
+}

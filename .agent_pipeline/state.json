@@ -1,0 +1,17 @@
+{
+  "currentPhase": "idle",
+  "taskDescription": "",
+  "outputs": {},
+  "history": [
+    {
+      "phase": "planning",
+      "action": "cleared",
+      "timestamp": "2026-08-09T00:00:00.000Z",
+      "detail": "Cleared stuck numbers-check optimise/harden planning task (started 2026-08-06, never advanced)"
+    }
+  ],
+  "createdAt": "2026-08-06T07:49:44.799Z",
+  "updatedAt": "2026-08-09T00:00:00.000Z",
+  "clearedAt": "2026-08-09T00:00:00.000Z",
+  "clearedReason": "Stuck in planning with empty outputs; user requested clear"
+}

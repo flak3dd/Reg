@@ -1,0 +1,1390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>DGX Spark — Sovereign Mobile AI</title>
+  <meta name="description" content="Minimalist Mobile Sovereign AI Studio for NVIDIA DGX Spark. Live chat, voice mode, touch inpainting, and local persistence.">
+  <meta name="theme-color" content="#09090b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Spark AI">
+  
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  
+  <link rel="manifest" href='data:application/manifest+json,{"name":"DGX Spark AI","short_name":"Spark","start_url":".","display":"standalone","background_color":"#09090b","theme_color":"#09090b","icons":[{"src":"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Crect width=%22100%22 height=%22100%22 rx=%2224%22 fill=%22%2309090b%22/%3E%3Cpath d=%22M50 18L18 82h64L50 18zm0 16l22 38H28l22-38z%22 fill=%22%2310b981%22/%3E%3C/svg%3E","sizes":"192x192 512x512","type":"image/svg+xml"}]}'>
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Crect width=%22100%22 height=%22100%22 rx=%2224%22 fill=%22%2309090b%22/%3E%3Cpath d=%22M50 18L18 82h64L50 18zm0 16l22 38H28l22-38z%22 fill=%22%2310b981%22/%3E%3C/svg%3E">
+
+  <style>
+    :root {
+      --bg: #09090b;
+      --surface: #121215;
+      --surface-elevated: #18181c;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-focus: rgba(16, 185, 129, 0.4);
+      --accent: #10b981;
+      --accent-dim: rgba(16, 185, 129, 0.12);
+      --text: #f4f4f5;
+      --text-muted: #94949e;
+      --text-dim: #62626b;
+      --radius: 16px;
+      --radius-sm: 10px;
+      --safe-bottom: env(safe-area-inset-bottom, 16px);
+      --safe-top: env(safe-area-inset-top, 16px);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+
+    html, body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+      min-height: 100vh;
+      min-height: -webkit-fill-available;
+      overflow-x: hidden;
+      overscroll-behavior-y: contain;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      padding-top: var(--safe-top);
+      padding-bottom: calc(64px + var(--safe-bottom));
+    }
+
+    /* Minimalist Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(9, 9, 11, 0.85);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.15s ease;
+    }
+    .icon-btn:active { background: rgba(255, 255, 255, 0.08); }
+    .icon-btn svg { width: 17px; height: 17px; fill: currentColor; }
+
+    .brand-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-badge {
+      font-size: 0.65rem;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--accent-dim);
+      color: var(--accent);
+      border: 1px solid rgba(16, 185, 129, 0.25);
+    }
+
+    .radar-pill {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.04);
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 6px var(--accent);
+    }
+    .dot.tailscale { background: #f59e0b; box-shadow: 0 0 6px #f59e0b; }
+    .dot.offline { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
+
+    /* App Views */
+    main {
+      flex: 1;
+      padding: 14px;
+      max-width: 620px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .tab-content { display: none; }
+    .tab-content.active {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      animation: fadeIn 0.18s ease;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Minimalist Quick Chips */
+    .quick-chips {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      padding: 2px 2px 6px 2px;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }
+    .quick-chips::-webkit-scrollbar { display: none; }
+    .chip {
+      white-space: nowrap;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 0.76rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .chip:active {
+      background: var(--accent-dim);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    /* Chat Messages */
+    .chat-container {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-bottom: 95px;
+    }
+
+    .msg {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-width: 88%;
+      animation: popIn 0.18s ease;
+    }
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.98); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    .msg.user { align-self: flex-end; }
+    .msg.user .bubble {
+      background: #064e3b;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      color: #fff;
+      border-radius: 16px 16px 4px 16px;
+    }
+
+    .msg.assistant { align-self: flex-start; }
+    .msg.assistant .bubble {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px 16px 16px 4px;
+      color: var(--text);
+    }
+
+    .bubble {
+      padding: 11px 15px;
+      font-size: 0.93rem;
+      line-height: 1.5;
+      word-break: break-word;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    /* Clean Code Block */
+    .code-block {
+      background: #000;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin: 8px 0;
+      overflow: hidden;
+    }
+    .code-header {
+      background: rgba(255, 255, 255, 0.04);
+      padding: 6px 10px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem;
+      color: var(--text-dim);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+    }
+    .code-copy-btn {
+      background: transparent;
+      border: none;
+      color: var(--accent);
+      font-size: 0.72rem;
+      cursor: pointer;
+      font-family: inherit;
+      font-weight: 600;
+    }
+    .code-block pre {
+      padding: 10px;
+      overflow-x: auto;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.8rem;
+      color: #e4e4e7;
+    }
+
+    .reasoning-box {
+      background: rgba(0, 0, 0, 0.4);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+    .reasoning-toggle {
+      font-weight: 600;
+      font-size: 0.74rem;
+      color: #38bdf8;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-bottom: 4px;
+    }
+
+    .msg-meta {
+      font-size: 0.68rem;
+      color: var(--text-dim);
+      display: flex;
+      gap: 8px;
+      padding: 0 4px;
+    }
+
+    /* Minimal Input Bar */
+    .chat-input-bar {
+      position: fixed;
+      bottom: calc(56px + var(--safe-bottom));
+      left: 0;
+      right: 0;
+      background: rgba(9, 9, 11, 0.9);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      padding: 8px 12px;
+      border-top: 1px solid var(--border);
+      z-index: 30;
+      display: flex;
+      justify-content: center;
+      transition: bottom 0.15s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    .chat-input-inner {
+      max-width: 620px;
+      width: 100%;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .chat-input {
+      flex: 1;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 11px 16px;
+      color: #fff;
+      font-family: inherit;
+      font-size: 0.94rem;
+      outline: none;
+      -webkit-appearance: none;
+    }
+    .chat-input:focus { border-color: var(--border-focus); }
+
+    .send-btn {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      background: var(--accent);
+      border: none;
+      color: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 0.1s ease;
+    }
+    .send-btn:active { transform: scale(0.92); }
+    .send-btn svg { width: 17px; height: 17px; fill: #000; }
+
+    /* Minimalist Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card-title {
+      font-size: 1rem;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .aspect-row { display: flex; gap: 6px; }
+    .aspect-btn {
+      flex: 1;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 4px;
+      color: var(--text-muted);
+      font-size: 0.74rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+    }
+    .aspect-btn.active {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: rgba(255, 255, 255, 0.3);
+      color: #fff;
+    }
+
+    .btn {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text);
+      font-size: 0.9rem;
+      font-weight: 600;
+      padding: 11px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background 0.15s ease;
+    }
+    .btn:active { background: rgba(255, 255, 255, 0.12); }
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #000;
+      font-weight: 700;
+    }
+
+    /* Touch Canvas */
+    .canvas-container {
+      position: relative;
+      width: 100%;
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      background: #000;
+      border: 1px solid var(--border);
+      min-height: 240px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+    }
+    #inpaintCanvas {
+      max-width: 100%;
+      height: auto;
+      display: block;
+      touch-action: none;
+    }
+
+    .canvas-toolbar {
+      display: none;
+      gap: 8px;
+      align-items: center;
+      padding: 8px 12px;
+      background: var(--surface-elevated);
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+    }
+    .canvas-toolbar.visible { display: flex; }
+
+    /* Telemetry Metrics */
+    .metric-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .metric-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .metric-lbl {
+      font-size: 0.7rem;
+      color: var(--text-dim);
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .metric-val {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    /* Minimalist Bottom Navigation */
+    nav.bottom-nav {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: calc(54px + var(--safe-bottom));
+      padding-bottom: var(--safe-bottom);
+      background: rgba(9, 9, 11, 0.95);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      z-index: 50;
+    }
+
+    .nav-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      color: var(--text-dim);
+      font-size: 0.7rem;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 14px;
+      transition: color 0.15s ease;
+    }
+    .nav-item.active { color: var(--accent); }
+    .nav-item svg { width: 18px; height: 18px; fill: currentColor; }
+
+    /* Minimalist Voice Mode Overlay */
+    .voice-modal {
+      position: fixed;
+      inset: 0;
+      background: #09090b;
+      z-index: 200;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: calc(var(--safe-top) + 20px) 20px calc(var(--safe-bottom) + 24px) 20px;
+    }
+    .voice-modal.open { display: flex; animation: fadeIn 0.2s ease; }
+
+    .voice-center {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      margin: auto;
+      max-width: 320px;
+    }
+
+    .voice-orb {
+      width: 100px;
+      height: 100px;
+      border-radius: 50%;
+      background: radial-gradient(circle, #10b981 0%, #064e3b 80%);
+      box-shadow: 0 0 30px rgba(16, 185, 129, 0.3);
+      transition: all 0.3s ease;
+    }
+    .voice-orb.listening {
+      transform: scale(1.15);
+      box-shadow: 0 0 50px rgba(16, 185, 129, 0.5);
+    }
+    .voice-orb.speaking {
+      transform: scale(1.1);
+      background: radial-gradient(circle, #38bdf8 0%, #0369a1 80%);
+      box-shadow: 0 0 50px rgba(56, 189, 248, 0.5);
+    }
+
+    .voice-status {
+      font-size: 1rem;
+      font-weight: 600;
+      color: #fff;
+    }
+    .voice-transcript {
+      font-size: 0.9rem;
+      color: var(--text-muted);
+      text-align: center;
+      min-height: 44px;
+      line-height: 1.4;
+    }
+
+    /* Minimalist Drawer */
+    .drawer-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.5);
+      z-index: 150;
+      display: none;
+    }
+    .drawer-overlay.open { display: block; }
+
+    .drawer {
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 270px;
+      background: #0e0e11;
+      border-right: 1px solid var(--border);
+      z-index: 160;
+      transform: translateX(-100%);
+      transition: transform 0.22s ease;
+      display: flex;
+      flex-direction: column;
+      padding: calc(var(--safe-top) + 14px) 16px calc(var(--safe-bottom) + 14px) 16px;
+      gap: 12px;
+    }
+    .drawer.open { transform: translateX(0); }
+
+    .session-item {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      border: 1px solid transparent;
+      font-size: 0.84rem;
+      color: var(--text-muted);
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .session-item.active {
+      border-color: var(--border);
+      background: var(--surface);
+      color: #fff;
+    }
+
+    /* Radar Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      z-index: 180;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      background: #121215;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      max-width: 360px;
+      width: 100%;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="handleImageUpload(this)">
+  <input type="file" id="fileInput" accept="image/*" style="display:none" onchange="handleImageUpload(this)">
+
+  <!-- Header -->
+  <header>
+    <div class="brand">
+      <div class="icon-btn" onclick="toggleDrawer()">
+        <svg viewBox="0 0 24 24"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>
+      </div>
+      <div class="brand-title">Spark AI</div>
+      <div class="brand-badge">GB10</div>
+    </div>
+    
+    <div class="radar-pill" id="radarPill" onclick="openRadarModal()">
+      <span class="dot" id="radarDot"></span>
+      <span id="radarLabel">Connecting...</span>
+    </div>
+  </header>
+
+  <!-- Session Drawer -->
+  <div class="drawer-overlay" id="drawerOverlay" onclick="toggleDrawer()"></div>
+  <div class="drawer" id="sessionDrawer">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <span style="font-weight:700; font-size:1rem;">Conversations</span>
+      <div class="icon-btn" onclick="toggleDrawer()" style="border:none;">✕</div>
+    </div>
+    <button class="btn" onclick="createNewSession()">+ New Chat</button>
+    <div id="sessionList" style="flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:4px; margin-top:8px;"></div>
+  </div>
+
+  <main>
+    <!-- TAB 1: LLM CHAT -->
+    <section id="tab-chat" class="tab-content active">
+      <div class="quick-chips">
+        <div class="chip" onclick="applyQuickPrompt('Analyze the NVIDIA GB10 Blackwell microarchitecture')">GB10 Specs</div>
+        <div class="chip" onclick="applyQuickPrompt('Write a clean Python script to stream vLLM completions')">Python vLLM</div>
+        <div class="chip" onclick="applyQuickPrompt('Explain quantum error mitigation simply')">Quantum Error</div>
+        <div class="chip" onclick="applyQuickPrompt('Review this code for edge cases and performance')">Code Review</div>
+      </div>
+
+      <div class="chat-container" id="chatStream">
+        <div class="msg assistant">
+          <div class="bubble">
+            Connected to <strong>NVIDIA GB10 DGX Spark</strong>. Tap a chip or message below.
+          </div>
+          <div class="msg-meta">
+            <span>qwen-abliterated</span> · <span>Ready</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: IMAGE & INPAINTING STUDIO -->
+    <section id="tab-image" class="tab-content">
+      <div class="card">
+        <div class="card-title">
+          <span>Krea 2 Studio</span>
+          <div style="display:flex; gap:6px;">
+            <button class="icon-btn" onclick="document.getElementById('cameraInput').click()" title="Camera">📷</button>
+            <button class="icon-btn" onclick="document.getElementById('fileInput').click()" title="Upload">📁</button>
+          </div>
+        </div>
+
+        <textarea id="imgPrompt" class="chat-input" style="border-radius:12px; resize:none; min-height:64px;" placeholder="Describe image or edit instructions..."></textarea>
+        
+        <div class="aspect-row">
+          <div class="aspect-btn active" onclick="setAspect(this, '1024x1024')">1:1</div>
+          <div class="aspect-btn" onclick="setAspect(this, '768x1344')">9:16</div>
+          <div class="aspect-btn" onclick="setAspect(this, '1344x768')">16:9</div>
+          <div class="aspect-btn" onclick="setAspect(this, '896x1152')">4:5</div>
+        </div>
+
+        <div class="canvas-container" id="canvasContainer">
+          <canvas id="inpaintCanvas"></canvas>
+          <div id="canvasPlaceholder" style="color:var(--text-dim); font-size:0.82rem;">Image will appear here</div>
+        </div>
+
+        <div class="canvas-toolbar" id="canvasToolbar">
+          <span style="font-size:0.75rem; color:var(--text-dim);">Mask Brush:</span>
+          <input type="range" id="brushSize" min="10" max="50" value="20" style="flex:1; accent-color:var(--accent);">
+          <button class="icon-btn" onclick="clearMask()" style="font-size:0.75rem; width:auto; padding:0 8px;">Clear</button>
+        </div>
+
+        <div style="display:flex; gap:8px;">
+          <button class="btn primary" style="flex:2;" id="genBtn" onclick="submitImage()">Generate</button>
+          <button class="btn" style="flex:1;" onclick="shareImage()">Share</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: TELEMETRY -->
+    <section id="tab-stats" class="tab-content">
+      <div class="metric-grid">
+        <div class="metric-card">
+          <div class="metric-lbl">GB10 Temp</div>
+          <div class="metric-val" id="gpuTempVal">44°C</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-lbl">VRAM Used</div>
+          <div class="metric-val" id="vramVal">23.6 GB</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-lbl">vLLM (:8000)</div>
+          <div class="metric-val" style="color:var(--accent); font-size:1rem;" id="vllmStatus">ONLINE</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-lbl">Bridge (:7860)</div>
+          <div class="metric-val" style="color:#38bdf8; font-size:1rem;" id="imageStatus">ONLINE</div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:4px;">
+        <div class="card-title">Active Model Container</div>
+        <div style="font-size:0.85rem; color:var(--text-muted); line-height:1.4;">
+          <strong style="color:#fff;" id="activeModelLabel">qwen-abliterated</strong> (Qwen 3.6 35B NVFP4, 65k context).
+        </div>
+        <div style="display:flex; gap:8px; margin-top:6px;">
+          <button class="btn" style="flex:1; font-size:0.8rem;" onclick="window.open(`http://${activeHost}:17325/`, '_blank')">
+            Controller (:17325)
+          </button>
+          <button class="btn" style="flex:1; font-size:0.8rem;" onclick="window.open(`http://${activeHost}:8188/`, '_blank')">
+            ComfyUI (:8188)
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Input Bar -->
+  <div class="chat-input-bar" id="chatInputBar">
+    <div class="chat-input-inner">
+      <button class="icon-btn" onclick="openVoiceMode()" title="Voice Mode" style="border:none; color:var(--accent);">
+        <svg viewBox="0 0 24 24"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg>
+      </button>
+      <input type="text" id="userPrompt" class="chat-input" placeholder="Message Qwen on GB10..." autocomplete="off" autocorrect="on">
+      <button class="send-btn" onclick="sendChat()">
+        <svg viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Bottom Navigation -->
+  <nav class="bottom-nav">
+    <div class="nav-item active" onclick="switchTab('chat', this)">
+      <svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
+      <span>Chat</span>
+    </div>
+    <div class="nav-item" onclick="switchTab('image', this)">
+      <svg viewBox="0 0 24 24"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
+      <span>Image</span>
+    </div>
+    <div class="nav-item" onclick="switchTab('stats', this)">
+      <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 14H6v-4h6v4zm0-6H6V7h6v4zm6 6h-4V7h4v10z"/></svg>
+      <span>System</span>
+    </div>
+  </nav>
+
+  <!-- Voice Mode Modal -->
+  <div class="voice-modal" id="voiceModal">
+    <div style="display:flex; justify-content:space-between; width:100%;">
+      <span class="brand-badge">Voice Call</span>
+      <div class="icon-btn" onclick="closeVoiceMode()" style="border:none;">✕</div>
+    </div>
+    <div class="voice-center">
+      <div class="voice-orb" id="voiceOrb"></div>
+      <div class="voice-status" id="voiceStatusLbl">Listening...</div>
+      <div class="voice-transcript" id="voiceTranscript">Say something to DGX Spark...</div>
+    </div>
+    <button class="btn" style="width:140px; border-radius:999px;" onclick="closeVoiceMode()">End Call</button>
+  </div>
+
+  <!-- Radar Modal -->
+  <div class="modal-backdrop" id="radarModal" onclick="closeRadarModal()">
+    <div class="modal-card" onclick="event.stopPropagation()">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span style="font-weight:700;">Network Routing</span>
+        <div class="icon-btn" onclick="closeRadarModal()" style="border:none;">✕</div>
+      </div>
+      <div id="endpointList" style="display:flex; flex-direction:column; gap:6px;"></div>
+    </div>
+  </div>
+
+  <script>
+    const MESH_CANDIDATES = [
+      { name: "Direct LAN", host: "192.168.4.103", port: 8000 },
+      { name: "Secondary LAN", host: "192.168.4.101", port: 8000 },
+      { name: "Tailscale Mesh", host: "100.94.45.77", port: 8000 },
+      { name: "Local Host", host: window.location.hostname || "127.0.0.1", port: 8000 }
+    ];
+
+    let activeHost = localStorage.getItem('spark_active_host') || '192.168.4.103';
+    let activeAspect = '1024x1024';
+    let currentSessionId = localStorage.getItem('spark_active_session') || Date.now().toString();
+    let isDrawing = false;
+    let canvasImg = null;
+    let lastGeneratedB64 = '';
+    let failoverStats = {};
+
+    function haptic(ms = 10) { if (navigator.vibrate) navigator.vibrate(ms); }
+
+    // VisualViewport mobile keyboard handling
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => {
+        const chatBar = document.getElementById('chatInputBar');
+        const offset = window.innerHeight - window.visualViewport.height - window.visualViewport.offsetTop;
+        chatBar.style.bottom = offset > 50 ? `${offset}px` : 'calc(56px + var(--safe-bottom))';
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // INDEXEDDB
+    // -------------------------------------------------------------------------
+    let db;
+    function initDB() {
+      const req = indexedDB.open('SparkMobileDB', 1);
+      req.onupgradeneeded = (e) => {
+        db = e.target.result;
+        if (!db.objectStoreNames.contains('sessions')) db.createObjectStore('sessions', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('messages')) {
+          const m = db.createObjectStore('messages', { keyPath: 'id', autoIncrement: true });
+          m.createIndex('sessionId', 'sessionId', { unique: false });
+        }
+      };
+      req.onsuccess = (e) => {
+        db = e.target.result;
+        loadSessions();
+        loadActiveSessionMessages();
+      };
+    }
+
+    function saveMessageToDB(role, content, reasoning = '') {
+      if (!db) return;
+      const tx = db.transaction(['messages'], 'readwrite');
+      tx.objectStore('messages').add({
+        sessionId: currentSessionId,
+        role,
+        content,
+        reasoning,
+        timestamp: Date.now()
+      });
+    }
+
+    function loadActiveSessionMessages() {
+      if (!db) return;
+      const container = document.getElementById('chatStream');
+      container.innerHTML = '';
+      const tx = db.transaction(['messages'], 'readonly');
+      const req = tx.objectStore('messages').index('sessionId').getAll(currentSessionId);
+      req.onsuccess = () => {
+        const msgs = req.result || [];
+        if (msgs.length === 0) {
+          appendMessageUI('assistant', 'Connected to <strong>NVIDIA GB10 DGX Spark</strong>. Tap a chip or message below.');
+          return;
+        }
+        for (const m of msgs) appendMessageUI(m.role, renderMarkdown(m.content), m.reasoning);
+      };
+    }
+
+    function loadSessions() {
+      if (!db) return;
+      const tx = db.transaction(['sessions'], 'readonly');
+      const req = tx.objectStore('sessions').getAll();
+      req.onsuccess = () => {
+        const list = document.getElementById('sessionList');
+        list.innerHTML = '';
+        const sessions = req.result || [];
+        sessions.sort((a, b) => b.updatedAt - a.updatedAt);
+        for (const s of sessions) {
+          const item = document.createElement('div');
+          item.className = `session-item ${s.id === currentSessionId ? 'active' : ''}`;
+          item.innerHTML = `<span>${escapeHtml(s.title || 'Conversation')}</span><span style="font-size:0.68rem; color:var(--text-dim);">${new Date(s.updatedAt).toLocaleDateString()}</span>`;
+          item.onclick = () => switchSession(s.id);
+          list.appendChild(item);
+        }
+      };
+    }
+
+    function createNewSession() {
+      haptic();
+      currentSessionId = Date.now().toString();
+      localStorage.setItem('spark_active_session', currentSessionId);
+      if (db) {
+        const tx = db.transaction(['sessions'], 'readwrite');
+        tx.objectStore('sessions').put({ id: currentSessionId, title: 'New Conversation', updatedAt: Date.now() });
+      }
+      toggleDrawer();
+      loadSessions();
+      loadActiveSessionMessages();
+    }
+
+    function switchSession(id) {
+      haptic();
+      currentSessionId = id;
+      localStorage.setItem('spark_active_session', currentSessionId);
+      toggleDrawer();
+      loadSessions();
+      loadActiveSessionMessages();
+    }
+
+    function toggleDrawer() {
+      haptic();
+      document.getElementById('sessionDrawer').classList.toggle('open');
+      document.getElementById('drawerOverlay').classList.toggle('open');
+    }
+
+    // -------------------------------------------------------------------------
+    // RADAR FAILOVER
+    // -------------------------------------------------------------------------
+    async function pingEndpoint(c) {
+      const t0 = performance.now();
+      try {
+        const res = await fetch(`http://${c.host}:${c.port}/v1/models`, { signal: AbortSignal.timeout(1600) });
+        return { ok: res.ok, latency: Math.round(performance.now() - t0) };
+      } catch {
+        return { ok: false, latency: 9999 };
+      }
+    }
+
+    async function probeMeshRadar() {
+      let fastest = null;
+      let minLat = 9999;
+      for (const c of MESH_CANDIDATES) {
+        const res = await pingEndpoint(c);
+        failoverStats[c.host] = res;
+        if (res.ok && res.latency < minLat) {
+          minLat = res.latency;
+          fastest = c;
+        }
+      }
+
+      const dot = document.getElementById('radarDot');
+      const lbl = document.getElementById('radarLabel');
+      if (fastest) {
+        if (!failoverStats[activeHost]?.ok) {
+          activeHost = fastest.host;
+          localStorage.setItem('spark_active_host', activeHost);
+        }
+        dot.className = activeHost.startsWith('100.') ? 'dot tailscale' : 'dot';
+        lbl.innerText = `${minLat}ms · ${activeHost}`;
+      } else {
+        dot.className = 'dot offline';
+        lbl.innerText = 'OFFLINE';
+      }
+    }
+
+    function openRadarModal() {
+      haptic();
+      const list = document.getElementById('endpointList');
+      list.innerHTML = '';
+      for (const c of MESH_CANDIDATES) {
+        const s = failoverStats[c.host];
+        const row = document.createElement('div');
+        row.className = 'session-item';
+        if (c.host === activeHost) row.classList.add('active');
+        row.innerHTML = `<div><div style="font-weight:600;">${c.name}</div><div style="font-size:0.7rem; color:var(--text-dim);">${c.host}</div></div><div style="font-family:'JetBrains Mono'; font-size:0.75rem; color:${s?.ok ? 'var(--accent)' : '#ef4444'};">${s?.ok ? `${s.latency}ms` : 'Offline'}</div>`;
+        row.onclick = () => {
+          activeHost = c.host;
+          localStorage.setItem('spark_active_host', activeHost);
+          closeRadarModal();
+          probeMeshRadar();
+        };
+        list.appendChild(row);
+      }
+      document.getElementById('radarModal').classList.add('open');
+    }
+
+    function closeRadarModal() { document.getElementById('radarModal').classList.remove('open'); }
+
+    // -------------------------------------------------------------------------
+    // VOICE MODE
+    // -------------------------------------------------------------------------
+    let voiceRec = null;
+    let isVoiceOpen = false;
+
+    function openVoiceMode() {
+      haptic(15);
+      isVoiceOpen = true;
+      document.getElementById('voiceModal').classList.add('open');
+      startVoice();
+    }
+
+    function closeVoiceMode() {
+      haptic();
+      isVoiceOpen = false;
+      document.getElementById('voiceModal').classList.remove('open');
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      if (voiceRec) { voiceRec.stop(); voiceRec = null; }
+    }
+
+    function startVoice() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) return alert('Web Speech not supported on this browser.');
+
+      voiceRec = new SR();
+      voiceRec.continuous = false;
+      voiceRec.interimResults = true;
+      voiceRec.lang = 'en-US';
+
+      const orb = document.getElementById('voiceOrb');
+      const lbl = document.getElementById('voiceStatusLbl');
+      const tr = document.getElementById('voiceTranscript');
+
+      voiceRec.onstart = () => {
+        orb.className = 'voice-orb listening';
+        lbl.innerText = 'Listening...';
+      };
+
+      voiceRec.onresult = (e) => {
+        const text = e.results[0][0].transcript;
+        tr.innerText = `"${text}"`;
+        if (e.results[0].isFinal) {
+          orb.className = 'voice-orb';
+          lbl.innerText = 'Thinking...';
+          sendVoice(text);
+        }
+      };
+
+      voiceRec.onerror = () => { if (isVoiceOpen) setTimeout(startVoice, 1200); };
+      voiceRec.onend = () => { if (isVoiceOpen && lbl.innerText === 'Listening...') startVoice(); };
+      voiceRec.start();
+    }
+
+    async function sendVoice(query) {
+      const orb = document.getElementById('voiceOrb');
+      const lbl = document.getElementById('voiceStatusLbl');
+      const tr = document.getElementById('voiceTranscript');
+
+      try {
+        const res = await fetch(`http://${activeHost}:8000/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'qwen-abliterated',
+            messages: [
+              { role: 'system', content: 'You are a concise voice assistant on NVIDIA DGX Spark. Answer in 2 short sentences.' },
+              { role: 'user', content: query }
+            ],
+            stream: false,
+            max_tokens: 200
+          })
+        });
+
+        const data = await res.json();
+        const reply = data.choices[0].message.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+
+        lbl.innerText = 'Speaking';
+        tr.innerText = reply;
+        orb.className = 'voice-orb speaking';
+
+        if ('speechSynthesis' in window) {
+          const u = new SpeechSynthesisUtterance(reply);
+          u.rate = 1.05;
+          u.onend = () => { if (isVoiceOpen) startVoice(); };
+          window.speechSynthesis.speak(u);
+        } else {
+          setTimeout(() => { if (isVoiceOpen) startVoice(); }, 2500);
+        }
+
+        saveMessageToDB('user', query);
+        saveMessageToDB('assistant', reply);
+      } catch (err) {
+        lbl.innerText = 'Connection Error';
+        tr.innerText = err.message;
+        setTimeout(() => { if (isVoiceOpen) startVoice(); }, 2000);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // CANVAS INPAINTING
+    // -------------------------------------------------------------------------
+    const canvas = document.getElementById('inpaintCanvas');
+    const ctx = canvas.getContext('2d');
+
+    function initCanvasEvents() {
+      const getPos = (e) => {
+        const r = canvas.getBoundingClientRect();
+        const cx = e.touches ? e.touches[0].clientX : e.clientX;
+        const cy = e.touches ? e.touches[0].clientY : e.clientY;
+        return {
+          x: (cx - r.left) * (canvas.width / r.width),
+          y: (cy - r.top) * (canvas.height / r.height)
+        };
+      };
+
+      const start = (e) => { if (!canvasImg) return; isDrawing = true; draw(e); };
+      const draw = (e) => {
+        if (!isDrawing || !canvasImg) return;
+        const p = getPos(e);
+        const rad = parseInt(document.getElementById('brushSize').value, 10) || 20;
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.45)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+        ctx.fill();
+      };
+      const stop = () => { isDrawing = false; };
+
+      canvas.addEventListener('touchstart', (e) => { e.preventDefault(); start(e); }, { passive: false });
+      canvas.addEventListener('touchmove', (e) => { e.preventDefault(); draw(e); }, { passive: false });
+      canvas.addEventListener('touchend', stop);
+      canvas.addEventListener('mousedown', start);
+      canvas.addEventListener('mousemove', draw);
+      canvas.addEventListener('mouseup', stop);
+    }
+
+    function loadCanvasImage(src) {
+      canvasImg = new Image();
+      canvasImg.crossOrigin = 'anonymous';
+      canvasImg.onload = () => {
+        canvas.width = canvasImg.naturalWidth || 1024;
+        canvas.height = canvasImg.naturalHeight || 1024;
+        ctx.drawImage(canvasImg, 0, 0);
+        document.getElementById('canvasPlaceholder').style.display = 'none';
+        document.getElementById('canvasToolbar').classList.add('visible');
+      };
+      canvasImg.src = src;
+    }
+
+    function clearMask() {
+      haptic();
+      if (!canvasImg) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(canvasImg, 0, 0);
+    }
+
+    function handleImageUpload(input) {
+      if (input.files && input.files[0]) {
+        const r = new FileReader();
+        r.onload = (e) => loadCanvasImage(e.target.result);
+        r.readAsDataURL(input.files[0]);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // CHAT ENGINE
+    // -------------------------------------------------------------------------
+    async function sendChat() {
+      const input = document.getElementById('userPrompt');
+      const text = input.value.trim();
+      if (!text) return;
+
+      haptic(10);
+      input.value = '';
+      appendMessageUI('user', escapeHtml(text));
+      saveMessageToDB('user', text);
+
+      const assistMsg = appendMessageUI('assistant', '<span style="color:var(--text-dim);">Thinking...</span>');
+      const bubble = assistMsg.querySelector('.bubble');
+
+      try {
+        const res = await fetch(`http://${activeHost}:8000/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'qwen-abliterated',
+            messages: [
+              { role: 'system', content: 'You are an elite sovereign AI pair programmer on NVIDIA DGX Spark GB10.' },
+              { role: 'user', content: text }
+            ],
+            stream: true,
+            max_tokens: 3072,
+            temperature: 0.7
+          })
+        });
+
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let fullText = '';
+        let reasoning = '';
+        let inThink = false;
+
+        bubble.innerHTML = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          const chunk = decoder.decode(value, { stream: true });
+          const lines = chunk.split('\n');
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            const data = trimmed.slice(5).trim();
+            if (data === '[DONE]') continue;
+
+            try {
+              const json = JSON.parse(data);
+              const delta = json.choices[0]?.delta?.content || '';
+              if (!delta) continue;
+
+              if (delta.includes('<think>')) { inThink = true; continue; }
+              if (delta.includes('</think>')) { inThink = false; continue; }
+
+              if (inThink) reasoning += delta;
+              else fullText += delta;
+
+              let html = '';
+              if (reasoning) {
+                html += `<div class="reasoning-box"><div class="reasoning-toggle">💭 Reasoning Trace</div><div>${escapeHtml(reasoning)}</div></div>`;
+              }
+              html += renderMarkdown(fullText);
+              bubble.innerHTML = html;
+              window.scrollTo(0, document.body.scrollHeight);
+            } catch {}
+          }
+        }
+
+        saveMessageToDB('assistant', fullText, reasoning);
+      } catch (err) {
+        bubble.innerHTML = `<span style="color:#ef4444;">Error: ${err.message}. Probing alternative mesh route...</span>`;
+        probeMeshRadar();
+      }
+    }
+
+    function appendMessageUI(role, htmlContent, reasoning = '') {
+      const container = document.getElementById('chatStream');
+      const div = document.createElement('div');
+      div.className = `msg ${role}`;
+      let inner = '';
+      if (reasoning) {
+        inner += `<div class="reasoning-box"><div class="reasoning-toggle">💭 Reasoning Trace</div><div>${escapeHtml(reasoning)}</div></div>`;
+      }
+      inner += `<div class="bubble">${htmlContent}</div><div class="msg-meta"><span>${role === 'user' ? 'You' : 'Spark GB10'}</span> · <span>${new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</span></div>`;
+      div.innerHTML = inner;
+      container.appendChild(div);
+      window.scrollTo(0, document.body.scrollHeight);
+      return div;
+    }
+
+    function renderMarkdown(str) {
+      return escapeHtml(str)
+        .replace(/```(\w+)?\n([\s\S]*?)```/g, (match, lang, code) => {
+          const l = lang || 'code';
+          return `
+            <div class="code-block">
+              <div class="code-header">
+                <span>${l}</span>
+                <button class="code-copy-btn" onclick="copyCode(this)">Copy</button>
+              </div>
+              <pre><code>${code.trim()}</code></pre>
+            </div>
+          `;
+        })
+        .replace(/\n/g, '<br>');
+    }
+
+    function copyCode(btn) {
+      haptic();
+      const code = btn.closest('.code-block').querySelector('code').innerText;
+      navigator.clipboard.writeText(code);
+      btn.innerText = 'Copied';
+      setTimeout(() => btn.innerText = 'Copy', 1500);
+    }
+
+    // -------------------------------------------------------------------------
+    // IMAGE ENGINE
+    // -------------------------------------------------------------------------
+    async function submitImage() {
+      const prompt = document.getElementById('imgPrompt').value.trim();
+      if (!prompt) return;
+
+      haptic(15);
+      const btn = document.getElementById('genBtn');
+      btn.innerText = 'Generating...';
+      btn.disabled = true;
+
+      try {
+        const res = await fetch(`http://${activeHost}:7860/v1/images/generations`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt,
+            model: 'krea2-raw-fp8',
+            size: activeAspect,
+            steps: 24,
+            response_format: 'b64_json'
+          })
+        });
+
+        const data = await res.json();
+        if (data.data && data.data[0]?.b64_json) {
+          lastGeneratedB64 = data.data[0].b64_json;
+          loadCanvasImage(`data:image/png;base64,${lastGeneratedB64}`);
+        } else {
+          alert('Generation error: ' + (data.detail || 'Empty response'));
+        }
+      } catch (err) {
+        alert('Network error connecting to :7860');
+      } finally {
+        btn.innerText = 'Generate';
+        btn.disabled = false;
+      }
+    }
+
+    async function shareImage() {
+      haptic();
+      if (!lastGeneratedB64) return;
+      try {
+        const blob = await (await fetch(`data:image/png;base64,${lastGeneratedB64}`)).blob();
+        const file = new File([blob], `spark_${Date.now()}.png`, { type: 'image/png' });
+        if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: 'Spark AI' });
+        } else {
+          const a = document.createElement('a');
+          a.download = `spark_${Date.now()}.png`;
+          a.href = `data:image/png;base64,${lastGeneratedB64}`;
+          a.click();
+        }
+      } catch {}
+    }
+
+    function switchTab(tab, el) {
+      haptic();
+      document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+      document.getElementById('tab-' + tab).classList.add('active');
+      el.classList.add('active');
+
+      const chatBar = document.getElementById('chatInputBar');
+      chatBar.style.display = (tab === 'chat') ? 'flex' : 'none';
+    }
+
+    function setAspect(el, size) {
+      haptic();
+      document.querySelectorAll('.aspect-btn').forEach(b => b.classList.remove('active'));
+      el.classList.add('active');
+      activeAspect = size;
+    }
+
+    function applyQuickPrompt(text) {
+      haptic();
+      const input = document.getElementById('userPrompt');
+      input.value = text;
+      input.focus();
+    }
+
+    function escapeHtml(str) {
+      return (str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    document.getElementById('userPrompt').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') sendChat();
+    });
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./spark-sw.js').catch(() => {});
+    }
+
+    initDB();
+    initCanvasEvents();
+    probeMeshRadar();
+    setInterval(probeMeshRadar, 8000);
+  </script>
+</body>
+</html>

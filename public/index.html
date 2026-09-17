@@ -1,0 +1,1610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nexus — Command Center</title>
+    <meta name="description" content="Premium automation dashboard with VIN generation, plate lookup, batch processing, and system monitoring.">
+    <!-- System font stack first; optional single display font deferred (non-blocking) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap"></noscript>
+    <link rel="stylesheet" href="/style.css?v=26">
+    <link rel="stylesheet" href="/dork_style.css?v=26">
+    <link rel="stylesheet" href="/portbeacon_style.css?v=26">
+    <!-- Chart.js + dorkLibrary.js deferred until AutoDork module opens (see app.js ensureDorkAssets) -->
+</head>
+<body>
+    <!-- Animated Mesh Background -->
+    <div class="mesh-bg">
+        <div class="mesh-orb"></div>
+        <div class="mesh-orb"></div>
+        <div class="mesh-orb"></div>
+        <div class="mesh-orb"></div>
+    </div>
+    <div class="noise-overlay"></div>
+
+    <div class="app-shell">
+        <!-- ═══ HUB PORTAL ═══ -->
+        <section class="hub-portal" id="hub-portal">
+            <div class="hub-brand">
+                <div class="hub-mark" aria-hidden="true">
+                    <img src="/assets/nexus-mark.png" alt="" width="48" height="48">
+                </div>
+                <div class="hub-kicker">Command Center</div>
+                <h1>Nex<span class="hub-accent">us</span></h1>
+                <p>Select a module to begin</p>
+            </div>
+            <div class="hub-grid">
+                <div class="hub-card" data-target="mod-batch" role="button" tabindex="0">
+                    <span class="hub-icon">⚡</span>
+                    <h3 class="hub-title">Batch Runner</h3>
+                    <span class="hub-sub">PPSR automation</span>
+                </div>
+                <div class="hub-card" data-target="mod-rego" role="button" tabindex="0">
+                    <span class="hub-icon">🚗</span>
+                    <h3 class="hub-title">Plate Lookup</h3>
+                    <span class="hub-sub">Worker pool scan</span>
+                </div>
+                <div class="hub-card" data-target="mod-checkout" role="button" tabindex="0">
+                    <span class="hub-icon">💳</span>
+                    <h3 class="hub-title">Checkout</h3>
+                    <span class="hub-sub">WA payment flow</span>
+                </div>
+                <div class="hub-card" data-target="mod-flow" role="button" tabindex="0">
+                    <span class="hub-icon">🔗</span>
+                    <h3 class="hub-title">Full Flow</h3>
+                    <span class="hub-sub">Scan → Pay → BPoint → PPSR</span>
+                </div>
+                <div class="hub-card" data-target="mod-logs" role="button" tabindex="0">
+                    <span class="hub-icon">📜</span>
+                    <h3 class="hub-title">Database</h3>
+                    <span class="hub-sub">History &amp; exports</span>
+                </div>
+                <div class="hub-card" data-target="mod-syslogs" role="button" tabindex="0">
+                    <span class="hub-icon">🖥️</span>
+                    <h3 class="hub-title">System Logs</h3>
+                    <span class="hub-sub">Worker diagnostics</span>
+                </div>
+                <div class="hub-card" data-target="mod-dork" role="button" tabindex="0">
+                    <span class="hub-icon">🛡️</span>
+                    <h3 class="hub-title">AutoDork Scan</h3>
+                    <span class="hub-sub">Footprint recon</span>
+                </div>
+                <div class="hub-card" data-target="mod-portbeacon" role="button" tabindex="0">
+                    <span class="hub-icon">📡</span>
+                    <h3 class="hub-title">PortBeacon</h3>
+                    <span class="hub-sub">Stealth port map</span>
+                </div>
+                <div class="hub-card" data-target="mod-bpoint" role="button" tabindex="0">
+                    <span class="hub-icon">💰</span>
+                    <h3 class="hub-title">BPoint Checker</h3>
+                    <span class="hub-sub">Multi-biller run</span>
+                </div>
+                <div class="hub-card" data-target="mod-top-checkouts" role="button" tabindex="0" style="border-color: rgba(56, 189, 248, 0.4); background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.12), transparent 70%), var(--bg-surface);">
+                    <span class="hub-icon">🎯</span>
+                    <h3 class="hub-title" style="color: #38bdf8;">Direct Checkouts</h3>
+                    <span class="hub-sub">Top 5 zero-lookup gateways</span>
+                </div>
+                <div class="hub-card" data-target="mod-dashboard" role="button" tabindex="0">
+                    <span class="hub-icon">📊</span>
+                    <h3 class="hub-title">Dashboard</h3>
+                    <span class="hub-sub">Live ops overview</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- ═══ FLOATING DOCK ═══ -->
+        <nav class="floating-dock" id="floating-dock">
+            <button class="dock-btn active" data-target="home"><span class="icon">🏠</span><span class="dock-tooltip">Home</span></button>
+            <button class="dock-btn" data-target="mod-batch"><span class="icon">⚡</span><span class="dock-tooltip">Batch</span></button>
+            <button class="dock-btn" data-target="mod-rego"><span class="icon">🚗</span><span class="dock-tooltip">Plates</span></button>
+            <button class="dock-btn" data-target="mod-checkout"><span class="icon">💳</span><span class="dock-tooltip">Checkout</span></button>
+            <button class="dock-btn" data-target="mod-top-checkouts"><span class="icon">🎯</span><span class="dock-tooltip">Direct Pay</span></button>
+            <button class="dock-btn" data-target="mod-flow"><span class="icon">🔗</span><span class="dock-tooltip">Full Flow</span></button>
+            <button class="dock-btn" data-target="mod-logs"><span class="icon">📜</span><span class="dock-tooltip">Logs</span></button>
+            <button class="dock-btn" data-target="mod-syslogs"><span class="icon">🖥️</span><span class="dock-tooltip">System</span></button>
+            <button class="dock-btn" data-target="mod-dork"><span class="icon">🛡️</span><span class="dock-tooltip">AutoDork</span></button>
+            <button class="dock-btn" data-target="mod-portbeacon"><span class="icon">📡</span><span class="dock-tooltip">PortBeacon</span></button>
+            <button class="dock-btn" data-target="mod-bpoint"><span class="icon">💰</span><span class="dock-tooltip">BPoint</span></button>
+            <button class="dock-btn" data-target="mod-dashboard"><span class="icon">📊</span><span class="dock-tooltip">Dashboard</span></button>
+        </nav>
+
+        <!-- ═══ MODULE: BATCH RUNNER ═══ -->
+        <div class="module-view" id="mod-batch">
+            <div class="module-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <button class="btn-back" data-nav="home">←</button>
+                    <h2 class="module-title"><span class="title-accent">Batch</span> Runner</h2>
+                </div>
+                <div id="ppsr-portal-status-badge" class="rego-status-badge" style="display: flex; align-items: center; gap: 6px; padding: 6px 14px; font-size: 0.8rem; border-radius: 9999px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3);">
+                    <span class="pulse-dot" id="ppsr-portal-status-dot" style="background: #10b981;"></span>
+                    <span id="ppsr-portal-status-text">PPSR Portal: Online</span>
+                </div>
+            </div>
+            <div class="module-body">
+                <div class="portal-maintenance-banner" id="ppsr-maintenance-alert" style="display: none; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: var(--radius-sm); padding: 14px 18px; margin-bottom: 16px;">
+                    <div style="display: flex; gap: 12px; align-items: flex-start;">
+                        <span style="font-size: 1.5rem; line-height: 1.2;">⚠️</span>
+                        <div>
+                            <div style="font-weight: 600; color: #f59e0b; font-size: 0.95rem;">Australian Government PPSR Maintenance Active (Wednesdays 9:00 PM – 11:59 PM AEST)</div>
+                            <div style="color: var(--text-secondary); font-size: 0.82rem; margin-top: 4px; line-height: 1.4;">
+                                The federal PPSR portal (<code style="font-size: 0.8rem; color: var(--accent-cyan);">transact.ppsr.gov.au</code>) is offline for routine maintenance until midnight Canberra time. Live VIN search charges cannot be processed by the government portal right now. <strong>Your cards are NOT declined.</strong> You can use the <strong>Checkout</strong> or <strong>BPoint</strong> modules to test cards.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="grid-2col">
+                    <div class="glass-card glow-accent">
+                        <h2 class="card-title"><span class="icon">⚡</span> Credential Input</h2>
+                        <p class="card-description">Paste credentials (number|month|year|cvv). VINs and personas auto-generate.</p>
+                        <div class="form-group">
+                            <textarea id="input-batch-cards" rows="10" placeholder="5253636679873293 06/27 285&#10;4065-8752-1305-3134 03 2027 286"></textarea>
+                            <span class="field-error" id="error-batch-cards"></span>
+                        </div>
+                        <div class="pre-flight-box hidden" id="pre-flight-validator">
+                            <div class="pre-flight-status" id="pre-flight-status"></div>
+                            <div class="pre-flight-list-container"><ul class="pre-flight-list" id="pre-flight-list"></ul></div>
+                        </div>
+                        <div style="display: flex; gap: 8px; align-items: center; margin-top: 12px;">
+                            <select id="batch-concurrency" style="width: auto; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-subtle); font-size: 0.85rem;" title="Worker Concurrency">
+                                <option value="1">1 Worker (Steady)</option>
+                                <option value="2" selected>2 Workers (Balanced)</option>
+                                <option value="3">3 Workers (Fast)</option>
+                            </select>
+                            <button type="button" class="btn btn-primary" id="btn-submit-batch" style="flex: 1;">🚀 Run Batch Process</button>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="glass-card" id="loaded-cards-card">
+                            <div class="flex-between" style="margin-bottom: 10px;">
+                                <h2 class="card-title mb-0"><span class="icon">💳</span> Quick Insert</h2>
+                                <button type="button" class="btn-icon" id="btn-import-test-cards">📋 Insert All</button>
+                            </div>
+                            <p class="card-description">Click a card to append it to the textarea.</p>
+                            <div class="cards-list-container">
+                                <ul class="cards-list" id="cards-list"><li class="loading-text">Loading cards…</li></ul>
+                            </div>
+                        </div>
+                        <div class="glass-card hidden" id="automation-status-card">
+                            <div class="flex-between" style="margin-bottom: 8px;">
+                                <h2 class="card-title mb-0"><span class="icon">🤖</span> Batch Progress</h2>
+                                <button type="button" class="btn btn-danger" id="btn-stop-batch" style="width: auto; padding: 6px 14px; font-size: 0.8rem; display: none;">🛑 Stop</button>
+                            </div>
+                            <div class="progress-container" id="search-progress-box">
+                                <div class="spinner-ring" id="batch-spinner"></div>
+                                <div class="progress-text" id="batch-progress-text">Processing: 0 / 0</div>
+                                <div class="progress-bar-track"><div class="progress-bar-fill" id="batch-progress-fill"></div></div>
+                                <div class="table-container" style="max-height:240px; width:100%; margin-top:12px; overflow-y:auto;">
+                                    <table class="queue-table">
+                                        <thead><tr><th>Card</th><th>VIN</th><th>Status</th><th>Details</th><th style="text-align:center;">Screenshot</th></tr></thead>
+                                        <tbody id="batch-queue-body"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            <div class="hidden" id="result-details-box">
+                                <div class="result-badge-container"><div class="status-badge" id="status-badge-val">COMPLETED</div></div>
+                                <div class="result-info-grid">
+                                    <div class="info-row"><span class="info-label">Processed:</span><span class="info-value" id="result-total-val">0</span></div>
+                                    <div class="info-row"><span class="info-label">Live:</span><span class="info-value text-emerald" id="result-success-val">0</span></div>
+                                    <div class="info-row"><span class="info-label">Dead/Error:</span><span class="info-value text-rose" id="result-failed-val">0</span></div>
+                                </div>
+                                <div style="display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap;">
+                                    <button type="button" class="btn btn-secondary" id="btn-copy-live-batch" style="flex: 1; min-width: 110px;">📋 Copy Live</button>
+                                    <button type="button" class="btn btn-secondary" id="btn-export-batch-csv" style="flex: 1; min-width: 110px;">📥 Export CSV</button>
+                                    <button type="button" class="btn btn-primary" id="btn-reset-batch" style="flex: 1; min-width: 110px;">New Batch</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ═══ MODULE: PLATE LOOKUP (Worker Pool + Live Progress) ═══ -->
+        <div class="module-view" id="mod-rego">
+            <div class="module-header">
+                <button class="btn-back" data-nav="home">←</button>
+                <h2 class="module-title"><span class="title-accent">Plate</span> Lookup</h2>
+            </div>
+            <div class="module-body">
+                <div class="glass-card glow-accent" style="max-width:960px; margin:0 auto;">
+                    <div class="flex-between" style="margin-bottom:16px; flex-wrap:wrap; gap:12px;">
+                        <div>
+                            <div style="display:flex; align-items:center; gap:10px;">
+                                <h2 class="card-title mb-0"><span class="icon">🚗</span> Worker Pool</h2>
+                                <div class="rego-status-badge status-idle" id="rego-status-pill">
+                                    <span class="pulse-dot" id="rego-status-dot"></span>
+                                    <span id="rego-status-badge-text">Idle</span>
+                                </div>
+                            </div>
+                            <p class="card-description mb-0" style="margin-top:4px;">Concurrent headless stealth browsers scanning plates asynchronously.</p>
+                        </div>
+                        <div class="flex-center" style="flex-wrap:wrap; gap:10px;">
+                            <input type="number" id="rego-workers-amount" placeholder="Workers" min="1" max="20" value="10" style="max-width:100px;">
+                            <input type="text" id="rego-start-plate" placeholder="Start Plate" style="max-width:160px;">
+                            <button type="button" class="btn btn-secondary" id="btn-rego-stop" disabled style="width:auto; padding:10px 16px;">Stop</button>
+                            <button type="button" class="btn btn-primary" id="btn-rego-start" style="width:auto; padding:10px 16px;">Start</button>
+                        </div>
+                    </div>
+
+                    <!-- ── Dynamic Process Hero Banner ── -->
+                    <div class="rego-process-hero" id="rego-process-hero">
+                        <div class="rego-hero-content">
+                            <div class="rego-target-box">
+                                <span class="rego-target-label">Current Target Registration</span>
+                                <div class="rego-plate-display">
+                                    <span id="rego-current-plate">N/A</span>
+                                    <span class="plate-cursor" id="rego-plate-cursor"></span>
+                                </div>
+                                <span class="rego-subphase" id="rego-subphase-text">Engine idle · Press Start to begin scan sequence</span>
+                            </div>
+                            <div class="flex-center" style="gap:12px; flex-wrap:wrap;">
+                                <div class="stat-pill" style="padding:10px 16px; min-width:120px;">
+                                    <div class="stat-label">Run Stopwatch</div>
+                                    <div class="stat-value text-accent" id="rego-live-elapsed" style="font-family:var(--font-mono); font-size:1.15rem;">00:00:00</div>
+                                </div>
+                                <div class="stat-pill" style="padding:10px 16px; min-width:120px;">
+                                    <div class="stat-label">Verified Hits</div>
+                                    <div class="stat-value text-emerald" id="rego-live-hits" style="font-family:var(--font-mono); font-size:1.15rem;">0</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ── 5-Stage Live Process Stepper ── -->
+                        <div class="rego-pipeline" id="rego-pipeline">
+                            <div class="pipeline-step" id="step-pool">
+                                <div class="step-number">1</div>
+                                <div class="step-meta">
+                                    <span class="step-title">Stealth Pool</span>
+                                    <span class="step-desc" id="step-pool-desc">Contexts ready</span>
+                                </div>
+                            </div>
+                            <div class="pipeline-step" id="step-cursor">
+                                <div class="step-number">2</div>
+                                <div class="step-meta">
+                                    <span class="step-title">Plate Cursor</span>
+                                    <span class="step-desc" id="step-cursor-desc">Sequential gen</span>
+                                </div>
+                            </div>
+                            <div class="pipeline-step" id="step-query">
+                                <div class="step-number">3</div>
+                                <div class="step-meta">
+                                    <span class="step-title">Transport WA</span>
+                                    <span class="step-desc" id="step-query-desc">Wicket AJAX</span>
+                                </div>
+                            </div>
+                            <div class="pipeline-step" id="step-eval">
+                                <div class="step-number">4</div>
+                                <div class="step-meta">
+                                    <span class="step-title">DOM Evaluator</span>
+                                    <span class="step-desc" id="step-eval-desc">Payment check</span>
+                                </div>
+                            </div>
+                            <div class="pipeline-step" id="step-vault">
+                                <div class="step-number">5</div>
+                                <div class="step-meta">
+                                    <span class="step-title">Hit Dispatch</span>
+                                    <span class="step-desc" id="step-vault-desc">Vault sync</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="grid-3col" style="margin-bottom:20px;">
+                        <div class="stat-pill"><div class="stat-label">Status</div><div class="stat-value text-muted" id="rego-status-text">Idle</div></div>
+                        <div class="stat-pill"><div class="stat-label">Total Hits</div><div class="stat-value text-emerald" id="rego-hits-text">0</div></div>
+                        <div class="stat-pill"><div class="stat-label">Delay</div><div class="stat-value text-accent" id="rego-delay-text">3.0s</div></div>
+                    </div>
+                    <div class="grid-3col" style="margin-bottom:20px;">
+                        <div class="stat-pill"><div class="stat-label">Plates Checked</div><div class="stat-value" id="rego-plates-checked">0</div></div>
+                        <div class="stat-pill"><div class="stat-label">Scan Rate</div><div class="stat-value text-accent" id="rego-rate">0/min</div></div>
+                        <div class="stat-pill"><div class="stat-label">Elapsed</div><div class="stat-value text-muted" id="rego-elapsed">0s</div></div>
+                    </div>
+                    <div class="grid-3col" style="margin-bottom:20px;">
+                        <div class="stat-pill"><div class="stat-label">Avg Latency</div><div class="stat-value text-accent" id="rego-latency">0.0s</div></div>
+                        <div class="stat-pill"><div class="stat-label">ETA (10k)</div><div class="stat-value text-muted" id="rego-eta">—</div></div>
+                        <div class="stat-pill"><div class="stat-label">Pending Queue</div><div class="stat-value" id="rego-pending-queue">0</div></div>
+                    </div>
+                    <div style="margin-bottom:20px; padding:16px 20px; background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px;">
+                        <div class="flex-between" style="margin-bottom:10px;">
+                            <div style="font-size:0.85rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em;">Live Scan Progress</div>
+                            <div style="font-size:0.85rem; color:var(--text-secondary);">Current: <span id="rego-current-plate-bar" style="color:var(--accent-primary); font-weight:700;">N/A</span></div>
+                        </div>
+                        <div style="width:100%; height:8px; background:rgba(255,255,255,0.05); border-radius:4px; overflow:hidden;">
+                            <div id="rego-progress-bar" style="height:100%; width:0%; background:linear-gradient(90deg, var(--accent-primary), var(--accent-success)); border-radius:4px; transition:width 0.5s ease;"></div>
+                        </div>
+                        <div class="flex-between" style="margin-top:8px;">
+                            <span id="rego-progress-text" style="font-size:0.8rem; color:var(--text-muted);">Idle</span>
+                            <span id="rego-workers-active" style="font-size:0.8rem; color:var(--text-muted);">0/0 workers active</span>
+                        </div>
+                    </div>
+
+                    <!-- ── Interactive Multi-View Tabs ── -->
+                    <div class="rego-view-tabs" id="rego-view-tabs">
+                        <button type="button" class="rego-tab-btn active" data-rego-tab="overview">
+                            <span>⚡</span> Worker Pool & Hits
+                        </button>
+                        <button type="button" class="rego-tab-btn" data-rego-tab="terminal">
+                            <span>🖥️</span> Live Process Terminal <span class="rego-tab-badge" id="rego-tab-badge-term">Live</span>
+                        </button>
+                        <button type="button" class="rego-tab-btn" data-rego-tab="activity">
+                            <span>📋</span> Recent Inspections <span class="rego-tab-badge" id="rego-tab-badge-activity">0</span>
+                        </button>
+                    </div>
+
+                    <!-- ── TAB PANE: Overview (Worker Grid + Hits Feed) ── -->
+                    <div id="rego-pane-overview">
+                        <!-- Dynamic Worker Cards Grid -->
+                        <div class="rego-worker-grid" id="rego-workers-grid"></div>
+
+                        <div class="grid-2col">
+                            <div class="table-container" style="max-height:400px; overflow-y:auto; margin-top:0;">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Worker</th>
+                                            <th>Plate</th>
+                                            <th>Status</th>
+                                            <th>Progress</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="rego-workers-body"><tr><td colspan="4" class="table-empty">Workers offline.</td></tr></tbody>
+                                </table>
+                            </div>
+                            <div class="table-container" style="max-height:400px; overflow-y:auto; margin-top:0;">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr><th>Live Hits Feed</th></tr>
+                                    </thead>
+                                    <tbody id="rego-hits-body"><tr><td class="table-empty">No hits yet.</td></tr></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ── TAB PANE: Live Process Terminal ── -->
+                    <div id="rego-pane-terminal" class="hidden">
+                        <div class="rego-terminal-card">
+                            <div class="rego-terminal-header">
+                                <div class="rego-terminal-title">
+                                    <span>🖥️ Plate Finder Live Terminal</span>
+                                    <span style="font-size:0.72rem; color:var(--accent); font-weight:600; text-transform:none;">● WebSocket Stream</span>
+                                </div>
+                                <div class="rego-terminal-actions">
+                                    <label style="display:flex; align-items:center; gap:6px; font-size:0.78rem; color:var(--text-muted); cursor:pointer;">
+                                        <input type="checkbox" id="rego-term-autoscroll" checked> Auto-scroll
+                                    </label>
+                                    <button type="button" class="btn btn-secondary" id="btn-rego-clear-term" style="width:auto; padding:4px 10px; font-size:0.75rem;">Clear</button>
+                                </div>
+                            </div>
+                            <div class="rego-terminal-body" id="rego-logs-body">Waiting for process logs…</div>
+                        </div>
+                    </div>
+
+                    <!-- ── TAB PANE: Recent Inspection Stream ── -->
+                    <div id="rego-pane-activity" class="hidden">
+                        <div class="table-container" style="max-height:420px; overflow-y:auto; margin-top:0;">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Time</th>
+                                        <th>Worker</th>
+                                        <th>Plate</th>
+                                        <th>Outcome</th>
+                                        <th>Details</th>
+                                        <th>Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="rego-activity-body">
+                                    <tr><td colspan="6" class="table-empty">No inspection activity recorded yet.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div style="margin-top:20px; padding:16px 20px; background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px;">
+                        <div class="flex-between" style="margin-bottom:12px;">
+                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                <span style="font-size:1rem;">📋</span>
+                                <div>
+                                    <div style="font-weight:700; font-size:0.9rem; color:var(--emerald);">Plate Vault</div>
+                                    <div style="font-size:0.72rem; color:var(--text-muted);">Store · organise · remove plates for WA checkout</div>
+                                </div>
+                                <span id="rego-queue-count" style="background:rgba(46,204,113,0.15); color:var(--emerald); padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:700;">0</span>
+                                <span id="rego-plate-counts" style="font-size:0.7rem; color:var(--text-muted);"></span>
+                            </div>
+                            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                                <button type="button" class="btn btn-secondary" id="btn-rego-view-queue" style="width:auto; padding:6px 12px; font-size:0.78rem;">👁️ View</button>
+                                <button type="button" class="btn btn-secondary" id="btn-plates-organise" style="width:auto; padding:6px 12px; font-size:0.78rem;">🧹 Organise</button>
+                                <button type="button" class="btn btn-secondary" id="btn-rego-send-checkout" style="width:auto; padding:6px 12px; font-size:0.78rem;">💳 Send to Checkout</button>
+                                <button type="button" class="btn btn-secondary" id="btn-rego-clear-hits" style="width:auto; padding:6px 12px; font-size:0.78rem;">🗑️ Clear Queue</button>
+                            </div>
+                        </div>
+                        <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                            <input type="text" id="plate-add-input" placeholder="Add plates (space/comma/newline)" style="flex:1; min-width:180px; font-family:var(--font-mono); font-size:0.82rem;">
+                            <button type="button" class="btn btn-secondary" id="btn-plates-add" style="width:auto; padding:6px 12px; font-size:0.78rem;">➕ Add</button>
+                        </div>
+                        <div class="table-container" style="max-height:220px; overflow-y:auto; display:none;" id="rego-queue-container">
+                            <table class="data-table">
+                                <thead style="position:sticky; top:0; z-index:5;"><tr><th>Plate</th><th>Status</th><th>Source</th><th>Attempts</th><th></th></tr></thead>
+                                <tbody id="rego-queue-table-body"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ═══ MODULE: CHECKOUT ═══ -->
+        <div class="module-view" id="mod-checkout">
+            <div class="module-header">
+                <button class="btn-back" data-nav="home">←</button>
+                <h2 class="module-title"><span class="title-accent">Interactive</span> Checkout</h2>
+            </div>
+            <div class="module-body">
+                <div class="glass-card glow-accent" style="max-width:1040px; margin:0 auto;">
+                    <div class="flex-between" style="margin-bottom:20px;">
+                        <div>
+                            <h2 class="card-title"><span class="icon">💳</span> Payment Processor</h2>
+                            <p class="card-description mb-0">Automated checkout with manual card intervention support.</p>
+                        </div>
+                        <div class="flex-center">
+                            <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-muted); margin-right:8px; cursor:pointer;">
+                                <input type="checkbox" id="checkout-headless-toggle" checked style="cursor:pointer;"> Headless
+                            </label>
+                            <button type="button" class="btn btn-secondary" id="btn-checkout-stop" disabled style="width:auto; padding:10px 16px;">Stop</button>
+                            <button type="button" class="btn btn-primary" id="btn-checkout-start" style="width:auto; padding:10px 16px;">🚀 Start</button>
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:16px; margin-bottom:20px;">
+                        <div class="form-group" style="flex:3;margin-bottom:0;">
+                            <label for="checkout-plates-input">Plates Queue <span style="font-weight:normal;opacity:0.8;font-size:0.75rem;">(auto-extracts plates from text)</span></label>
+                            <textarea id="checkout-plates-input" rows="4" placeholder="1ABC123&#10;1XYZ987"></textarea>
+                            <div style="margin-top: 6px;">
+                                <button type="button" id="btn-load-from-history" class="btn btn-secondary" style="width:auto; padding:4px 10px; font-size:0.8rem;">Load from History</button>
+                                <span style="font-size:0.7rem; color:var(--text-secondary); margin-left:6px;">Pulls "Found" plates from Plate Finder History</span>
+                            </div>
+                        </div>
+                        <div class="form-group" style="flex:1;margin-bottom:0;">
+                            <label for="checkout-term-input">Term</label>
+                            <select id="checkout-term-input"><option value="3">3 Mo</option><option value="6">6 Mo</option><option value="12" selected>12 Mo</option></select>
+                        </div>
+                        <div class="form-group" style="flex:1;margin-bottom:0;">
+                            <label>&nbsp;</label>
+                            <button type="button" class="btn btn-secondary" id="btn-checkout-retest" style="width:100%;height:100%;" title="Fast test no-payment plates until a payable plate is found">⚡ Retest Mode</button>
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:16px; margin-bottom:20px;">
+                        <div class="form-group" style="flex:3;margin-bottom:0;">
+                            <label for="checkout-cards-input">Cards Queue <span style="font-weight:normal;opacity:0.8;font-size:0.75rem;">(auto-extracts any format: name|pan|mm|yy|cvv, spaces, colons)</span></label>
+                            <textarea id="checkout-cards-input" rows="4" placeholder="John Smith|4564790011995921|03|27|157&#10;Jane Doe|5425233430109903|12|28|123"></textarea>
+                        </div>
+                        <div class="form-group" style="flex:1;margin-bottom:0;">
+                            <label>&nbsp;</label>
+                            <button type="button" class="btn btn-secondary" id="btn-checkout-load-cards" style="width:100%;height:100%;">Load Cards</button>
+                        </div>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;" id="checkout-cards-queue-header">
+                        <span style="font-size:0.82rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em;">Loaded Cards</span>
+                        <button type="button" class="btn btn-secondary" id="btn-checkout-clear-cards" style="width:auto; padding:4px 10px; font-size:0.78rem;">🗑️ Clear Cards</button>
+                    </div>
+                    <div class="table-container" style="max-height:150px; overflow-y:auto; margin-bottom:20px;" id="checkout-cards-queue-container">
+                        <table class="queue-table">
+                            <thead><tr><th>Card</th><th>Expiry</th><th>Status</th><th>Details</th></tr></thead>
+                            <tbody id="checkout-cards-queue-body"><tr><td colspan="4" class="table-empty">No cards loaded.</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div id="checkout-intervention-box" class="intervention-box hidden">
+                        <h3>⚠️ Manual Intervention Required</h3>
+                        <p style="margin-bottom:6px;">Waiting for card for plate: <strong id="checkout-pending-plate" style="color:var(--text-primary); font-size:1.1em;"></strong></p>
+                        <p style="margin-bottom:12px; font-size:0.75rem; color:var(--text-muted);">💡 Tip: Paste a complete card line into any field to auto-populate Name, Number, MM, YY, and CVV.</p>
+                        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                            <input type="text" id="checkout-card-name" placeholder="Cardholder Name" style="flex:2; min-width:160px;">
+                            <input type="text" id="checkout-card-num" placeholder="Card Number" style="flex:2; min-width:160px;">
+                            <input type="text" id="checkout-card-mm" placeholder="MM" style="flex:1; min-width:50px;" maxlength="2">
+                            <input type="text" id="checkout-card-yy" placeholder="YY" style="flex:1; min-width:50px;" maxlength="2">
+                            <input type="text" id="checkout-card-cvv" placeholder="CVV" style="flex:1; min-width:60px;" maxlength="4">
+                            <button type="button" class="btn btn-primary" id="btn-checkout-submit-card" style="width:auto;">Submit</button>
+                        </div>
+                    </div>
+                    <div class="flex-between" style="margin-bottom:10px;">
+                        <span style="font-size:0.82rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em;">Checkout Results</span>
+                        <button type="button" class="btn btn-secondary" id="btn-checkout-export-cards" style="width:auto; padding:6px 12px; font-size:0.78rem;">📥 Export Live/Dead Cards</button>
+                    </div>
+                    <div class="grid-2col" style="grid-template-columns:1.5fr 1fr;">
+                        <div class="table-container" style="max-height:400px; overflow-y:auto; margin-top:0;">
+                            <table class="data-table"><thead><tr><th>Plate</th><th>Status</th><th>Card</th><th>Outcome</th><th>Shot</th><th>Actions</th></tr></thead><tbody id="checkout-results-body"><tr><td colspan="6" class="table-empty">No results yet.</td></tr></tbody></table>
+                        </div>
+                        <div class="table-container" style="max-height:400px; margin-top:0; display:flex; flex-direction:column; background:rgba(0,0,0,0.15);">
+                            <div style="padding:10px 14px; border-bottom:1px solid var(--glass-border); font-weight:600; color:var(--cyan); font-size:0.82rem; text-transform:uppercase; letter-spacing:0.06em;">Terminal</div>
+                            <pre id="checkout-logs-body" style="padding:12px; margin:0; font-family:var(--font-mono); font-size:0.8rem; color:var(--text-secondary); white-space:pre-wrap; overflow-y:auto; flex:1;">Waiting to start…</pre>
+                        </div>
+                    </div>
+
+                    <!-- ── Card Routing: Live Vault + PPSR Dead Queue ── -->
+                    <div style="margin-top:24px; display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+                        <!-- Live Card Vault -->
+                        <div style="background:rgba(46,204,113,0.04); border:1px solid rgba(46,204,113,0.15); border-radius:12px; padding:16px;">
+                            <div class="flex-between" style="margin-bottom:12px;">
+                                <div style="display:flex; align-items:center; gap:8px;">
+                                    <span style="font-size:1.1rem;">🔒</span>
+                                    <div>
+                                        <div style="font-weight:700; font-size:0.9rem; color:var(--emerald);">Live Card Vault</div>
+                                        <div style="font-size:0.72rem; color:var(--text-muted);">Verified live cards from checkout</div>
+                                    </div>
+                                    <span id="vault-count-badge" style="background:rgba(46,204,113,0.15); color:var(--emerald); padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:700;">0</span>
+                                </div>
+                                <div style="display:flex; gap:8px;">
+                                    <button type="button" class="btn btn-secondary" id="btn-vault-export-bpoint" style="width:auto; padding:6px 12px; font-size:0.78rem;">📤 Export to BPoint</button>
+                                    <button type="button" class="btn-icon btn-danger" id="btn-vault-clear" style="padding:6px 10px; font-size:0.78rem;">🗑️</button>
+                                </div>
+                            </div>
+                            <div class="table-container" style="max-height:220px; overflow-y:auto;">
+                                <table class="data-table">
+                                    <thead style="position:sticky; top:0; z-index:5;"><tr><th>Last4</th><th>Expiry</th><th>Source Plate</th><th>Verified</th></tr></thead>
+                                    <tbody id="vault-table-body"><tr><td colspan="4" class="table-empty">No live cards yet.</td></tr></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- PPSR Dead Card Queue -->
+                        <div style="background:rgba(255,94,98,0.04); border:1px solid rgba(255,94,98,0.15); border-radius:12px; padding:16px;">
+                            <div class="flex-between" style="margin-bottom:12px;">
+                                <div style="display:flex; align-items:center; gap:8px;">
+                                    <span style="font-size:1.1rem;">💀</span>
+                                    <div>
+                                        <div style="font-weight:700; font-size:0.9rem; color:var(--rose);">Dead Cards → PPSR</div>
+                                        <div style="font-size:0.72rem; color:var(--text-muted);">Routed for $2 confirmation search</div>
+                                    </div>
+                                    <span id="ppsr-queue-count-badge" style="background:rgba(255,94,98,0.15); color:var(--rose); padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:700;">0</span>
+                                </div>
+                                <div style="display:flex; gap:8px;">
+                                    <button type="button" class="btn btn-secondary" id="btn-ppsr-view-queue" style="width:auto; padding:6px 12px; font-size:0.78rem;">👁️ View</button>
+                                    <button type="button" class="btn btn-secondary" id="btn-ppsr-clear-queue" style="width:auto; padding:6px 12px; font-size:0.78rem;">🗑️ Clear</button>
+                                </div>
+                            </div>
+                            <div class="table-container" style="max-height:220px; overflow-y:auto;">
+                                <table class="data-table">
+                                    <thead style="position:sticky; top:0; z-index:5;"><tr><th>Last4</th><th>Expiry</th><th>CVV</th></tr></thead>
+                                    <tbody id="ppsr-queue-table-body"><tr><td colspan="3" class="table-empty">No dead cards queued.</td></tr></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+        <!-- ═══ MODULE: FULL PAYMENT FLOW ═══ -->
+        <div class="module-view" id="mod-flow">
+            <div class="module-header">
+                <button class="btn-back" data-nav="home">←</button>
+                <h2 class="module-title"><span class="title-accent">Full</span> Payment Flow</h2>
+            </div>
+            <div class="module-body">
+                <div class="glass-card glow-accent" style="max-width:1100px; margin:0 auto;">
+                    <div class="flex-between" style="margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+                        <div>
+                            <h2 class="card-title"><span class="icon">🔗</span> End-to-end payment pipeline</h2>
+                            <p class="card-description mb-0">Integrates Plate Scan → WA Checkout → Live Vault / Dead PPSR → BPoint multi-biller. Uses shared classification, screenshots, and card routing.</p>
+                        </div>
+                        <div class="flex-center" style="gap:8px;">
+                            <button type="button" class="btn btn-secondary" id="btn-flow-stop" disabled style="width:auto; padding:10px 16px;">Stop</button>
+                            <button type="button" class="btn btn-primary" id="btn-flow-start" style="width:auto; padding:10px 16px;">🚀 Start Full Flow</button>
+                        </div>
+                    </div>
+
+                    <!-- Stage pipeline rail -->
+                    <div id="flow-stage-rail" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:20px;">
+                        <div class="flow-stage-chip" data-stage="scan">1 · Scan</div>
+                        <div class="flow-stage-chip" data-stage="checkout">2 · Checkout</div>
+                        <div class="flow-stage-chip" data-stage="bridge">3 · Bridge</div>
+                        <div class="flow-stage-chip" data-stage="bpoint">4 · BPoint</div>
+                        <div class="flow-stage-chip" data-stage="ppsr">5 · PPSR</div>
+                        <div class="flow-stage-chip" data-stage="complete">Done</div>
+                    </div>
+
+                    <div class="grid-2col" style="gap:16px; margin-bottom:16px;">
+                        <div>
+                            <h3 style="font-size:0.85rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em; margin-bottom:10px;">Stages</h3>
+                            <div style="display:flex; flex-direction:column; gap:8px;">
+                                <label style="display:flex; align-items:center; gap:8px; cursor:pointer;"><input type="checkbox" id="flow-stage-scan" checked> Scan plates (payment due)</label>
+                                <label style="display:flex; align-items:center; gap:8px; cursor:pointer;"><input type="checkbox" id="flow-stage-checkout" checked> WA Checkout (fill + submit + classify)</label>
+                                <label style="display:flex; align-items:center; gap:8px; cursor:pointer;"><input type="checkbox" id="flow-stage-bpoint" checked> BPoint multi-biller (live vault)</label>
+                                <label style="display:flex; align-items:center; gap:8px; cursor:pointer;"><input type="checkbox" id="flow-stage-ppsr" checked> PPSR prep (dead cards)</label>
+                            </div>
+                            <div style="display:flex; gap:12px; margin-top:14px; flex-wrap:wrap;">
+                                <div class="form-group" style="margin:0; min-width:100px;">
+                                    <label for="flow-term">Term</label>
+                                    <select id="flow-term"><option value="3">3 Mo</option><option value="6">6 Mo</option><option value="12" selected>12 Mo</option></select>
+                                </div>
+                                <div class="form-group" style="margin:0; min-width:100px;">
+                                    <label for="flow-workers">Workers</label>
+                                    <input type="number" id="flow-workers" value="3" min="1" max="20" style="width:80px;">
+                                </div>
+                                <div class="form-group" style="margin:0; min-width:100px;">
+                                    <label for="flow-max-hits">Max hits</label>
+                                    <input type="number" id="flow-max-hits" value="3" min="0" max="100" style="width:80px;" title="0 = wait until scan exits">
+                                </div>
+                                <label style="display:flex; align-items:center; gap:6px; margin-top:22px; cursor:pointer;">
+                                    <input type="checkbox" id="flow-headless" checked> Headless
+                                </label>
+                            </div>
+                        </div>
+                        <div>
+                            <h3 style="font-size:0.85rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em; margin-bottom:10px;">Live counts</h3>
+                            <div class="grid-2col" style="gap:10px;" id="flow-counts">
+                                <div class="glass-card" style="padding:12px;"><div style="font-size:0.72rem;color:var(--text-muted);">Rego hits</div><div id="flow-count-hits" style="font-size:1.4rem;font-weight:600;">0</div></div>
+                                <div class="glass-card" style="padding:12px;"><div style="font-size:0.72rem;color:var(--text-muted);">Queue</div><div id="flow-count-queue" style="font-size:1.4rem;font-weight:600;">0</div></div>
+                                <div class="glass-card" style="padding:12px;"><div style="font-size:0.72rem;color:var(--text-muted);">Checkout OK</div><div id="flow-count-ok" style="font-size:1.4rem;font-weight:600;color:var(--success,#3ecf8e);">0</div></div>
+                                <div class="glass-card" style="padding:12px;"><div style="font-size:0.72rem;color:var(--text-muted);">Checkout fail</div><div id="flow-count-fail" style="font-size:1.4rem;font-weight:600;color:var(--danger,#f07178);">0</div></div>
+                                <div class="glass-card" style="padding:12px;"><div style="font-size:0.72rem;color:var(--text-muted);">Live vault</div><div id="flow-count-vault" style="font-size:1.4rem;font-weight:600;">0</div></div>
+                                <div class="glass-card" style="padding:12px;"><div style="font-size:0.72rem;color:var(--text-muted);">PPSR dead</div><div id="flow-count-ppsr" style="font-size:1.4rem;font-weight:600;">0</div></div>
+                            </div>
+                            <p id="flow-message" style="margin-top:12px; font-size:0.9rem; color:var(--text-secondary);">Idle — configure stages and start.</p>
+                        </div>
+                    </div>
+
+                    <div class="grid-2col" style="gap:16px; margin-bottom:16px;">
+                        <div class="form-group" style="margin:0;">
+                            <label for="flow-plates">Optional plates (skip scan / seed checkout)</label>
+                            <textarea id="flow-plates" rows="3" placeholder="1ABC123&#10;1XYZ987"></textarea>
+                        </div>
+                        <div class="form-group" style="margin:0;">
+                            <label for="flow-cards">Optional cards (name|number|mm|yy|cvv)</label>
+                            <textarea id="flow-cards" rows="3" placeholder="John Smith|4111111111111111|12|27|123"></textarea>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="flow-start-plate">Scan start plate (optional)</label>
+                        <input type="text" id="flow-start-plate" placeholder="1AAA000" style="max-width:200px;">
+                    </div>
+
+                    <div class="flex-between" style="margin-bottom:8px;">
+                        <span style="font-size:0.82rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em;">Flow log</span>
+                        <span id="flow-stage-label" style="font-size:0.8rem; color:var(--text-secondary);">stage: idle</span>
+                    </div>
+                    <div id="flow-logs-body" class="log-terminal" style="max-height:260px; overflow-y:auto; font-family:ui-monospace,monospace; font-size:0.78rem; padding:12px; background:rgba(0,0,0,0.25); border-radius:10px;">
+                        <div class="table-empty">No flow activity yet.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ═══ MODULE: BPOINT CHECKER ═══ -->
+        <div class="module-view" id="mod-bpoint">
+            <div class="module-header">
+                <button class="btn-back" data-nav="home">←</button>
+                <h2 class="module-title"><span class="title-accent">BPoint</span> Checker</h2>
+            </div>
+            <div class="module-body">
+                <div class="glass-card glow-accent" style="max-width:1040px; margin:0 auto;">
+                    <div class="flex-between" style="margin-bottom:20px;">
+                        <div>
+                            <h2 class="card-title"><span class="icon">💰</span> BPoint Checkout Automation</h2>
+                            <p class="card-description mb-0">Automated multi-step BPoint checkout across all billers with live card integration.</p>
+                        </div>
+                        <div class="flex-center">
+                            <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-muted); margin-right:8px; cursor:pointer;" title="Enable AI-powered field classification, outcome detection, error correction, and smart card selection">
+                                <input type="checkbox" id="bpoint-ai-toggle" checked style="cursor:pointer;"> 🤖 AI Assist
+                            </label>
+                            <button type="button" class="btn btn-secondary" id="btn-bpoint-stop" disabled style="width:auto; padding:10px 16px;">Stop</button>
+                            <button type="button" class="btn btn-primary" id="btn-bpoint-start" style="width:auto; padding:10px 16px;">🚀 Start</button>
+                        </div>
+                    </div>
+
+                    <div class="grid-3col" style="margin-bottom:20px;">
+                        <div class="stat-pill"><div class="stat-label">Status</div><div class="stat-value text-muted" id="bpoint-status-text">Idle</div></div>
+                        <div class="stat-pill"><div class="stat-label">Progress</div><div class="stat-value text-accent" id="bpoint-progress-text">0 / 0</div></div>
+                        <div class="stat-pill"><div class="stat-label">Current</div><div class="stat-value text-muted" id="bpoint-current-text" style="font-size:0.75rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">—</div></div>
+                    </div>
+
+                    <div style="display:flex; gap:16px; margin-bottom:20px;">
+                        <div class="form-group" style="flex:3;margin-bottom:0;">
+                            <label for="bpoint-cards-queue-input">Cards Queue <span style="font-weight:normal;opacity:0.8;font-size:0.75rem;">(auto-extracts any format: name|pan|mm|yy|cvv, spaces, colons)</span></label>
+                            <textarea id="bpoint-cards-queue-input" rows="4" placeholder="John Smith|4564790011995921|03|27|157&#10;Jane Doe|5425233430109903|12|28|123"></textarea>
+                        </div>
+                        <div class="form-group" style="flex:1;margin-bottom:0;">
+                            <label>&nbsp;</label>
+                            <button type="button" class="btn btn-secondary" id="btn-bpoint-load-cards" style="width:100%;height:100%;">Load Cards</button>
+                        </div>
+                    </div>
+
+                    <div class="table-container" style="max-height:150px; overflow-y:auto; margin-bottom:20px;" id="bpoint-cards-queue-container">
+                        <table class="queue-table">
+                            <thead><tr><th>Card</th><th>Expiry</th><th>Status</th><th>Details</th></tr></thead>
+                            <tbody id="bpoint-cards-queue-body"><tr><td colspan="4" class="table-empty">No cards loaded.</td></tr></tbody>
+                        </table>
+                    </div>
+
+                    <div style="margin-bottom:20px; padding:16px 20px; background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px;">
+                        <div class="flex-between" style="margin-bottom:10px;">
+                            <div style="font-size:0.85rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em;">Scan Progress</div>
+                            <span id="bpoint-eta" style="font-size:0.85rem; color:var(--text-secondary);">ETA: —</span>
+                        </div>
+                        <div style="width:100%; height:8px; background:rgba(255,255,255,0.05); border-radius:4px; overflow:hidden;">
+                            <div id="bpoint-progress-bar" style="height:100%; width:0%; background:linear-gradient(90deg, var(--accent-primary), var(--accent-success)); border-radius:4px; transition:width 0.5s ease;"></div>
+                        </div>
+                    </div>
+
+                    <div class="grid-2col" style="grid-template-columns:1.5fr 1fr;">
+                        <div class="table-container" style="max-height:400px; overflow-y:auto; margin-top:0;">
+                            <table class="data-table"><thead><tr><th>ID</th><th>Organisation</th><th>Outcome</th><th>Card</th><th>Details</th><th>Shot</th><th>Fast Load</th></tr></thead><tbody id="bpoint-results-body"><tr><td colspan="7" class="table-empty">No results yet.</td></tr></tbody></table>
+                        </div>
+                        <div class="table-container" style="max-height:400px; margin-top:0; display:flex; flex-direction:column; background:rgba(0,0,0,0.15);">
+                            <div style="padding:10px 14px; border-bottom:1px solid var(--glass-border); font-weight:600; color:var(--cyan); font-size:0.82rem; text-transform:uppercase; letter-spacing:0.06em;">Terminal</div>
+                            <pre id="bpoint-logs-body" style="padding:12px; margin:0; font-family:var(--font-mono); font-size:0.8rem; color:var(--text-secondary); white-space:pre-wrap; overflow-y:auto; flex:1;">Waiting to start…</pre>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ═══ MODULE: TOP 5 DIRECT CHECKOUTS ═══ -->
+        <div class="module-view" id="mod-top-checkouts">
+            <div class="module-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <button class="btn-back" data-nav="home">←</button>
+                    <h2 class="module-title"><span class="title-accent">Direct</span> Checkouts</h2>
+                </div>
+                <div class="rego-status-badge" style="display: flex; align-items: center; gap: 8px; padding: 6px 14px; font-size: 0.8rem; border-radius: 9999px; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3);">
+                    <span class="pulse-dot" style="background: #38bdf8;"></span>
+                    <span style="color: #38bdf8; font-weight: 600;">5 Zero-Lookup Gateways Active</span>
+                </div>
+            </div>
+            <div class="module-body">
+                <!-- Banner Explaining Zero Lookup Capability -->
+                <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: var(--radius-sm); padding: 14px 18px; margin-bottom: 20px;">
+                    <div style="display: flex; gap: 12px; align-items: flex-start;">
+                        <span style="font-size: 1.4rem; line-height: 1.2;">🎯</span>
+                        <div style="flex: 1;">
+                            <div style="font-weight: 600; color: #38bdf8; font-size: 0.95rem;">Resilient Direct Card Payment Channels</div>
+                            <div style="color: var(--text-secondary); font-size: 0.82rem; margin-top: 4px; line-height: 1.4;">
+                                These top 5 payment checkouts bypass government portal outages, scheduled maintenance, and invoice pre-lookups. Cards are submitted directly to the payment gateway and verified card approvals are automatically stored in your <strong>Live Card Vault</strong>.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Target Gateways Selector Grid -->
+                <div style="margin-bottom: 20px;">
+                    <label style="display: block; font-size: 0.85rem; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 10px;">Select Target Gateway</label>
+                    <div class="direct-targets-grid" id="direct-targets-container" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+                        <div class="target-card active" data-direct-target="all">
+                            <span class="target-badge" style="color: #38bdf8; background: rgba(56, 189, 248, 0.15);">⚡ All 5 Round-Robin</span>
+                            <div class="target-title">All 5 Targets</div>
+                            <div class="target-desc">Distribute card checks across all 5 resilient zero-lookup gateways.</div>
+                        </div>
+                        <div class="target-card" data-direct-target="wa_dot">
+                            <span class="target-badge">Gov Gateway</span>
+                            <div class="target-title">WA DoT Rego</div>
+                            <div class="target-desc">WA Department of Transport registration renewal via verified plate queue.</div>
+                        </div>
+                        <div class="target-card" data-direct-target="tricare">
+                            <span class="target-badge">Zero Lookup</span>
+                            <div class="target-title">TriCare Limited</div>
+                            <div class="target-desc">BPoint #1400772. Direct CRN1 customer reference + card payment.</div>
+                        </div>
+                        <div class="target-card" data-direct-target="stjohn">
+                            <span class="target-badge">Zero Lookup</span>
+                            <div class="target-title">St John XXIII</div>
+                            <div class="target-desc">BPoint #1607597. Direct reference + card payment.</div>
+                        </div>
+                        <div class="target-card" data-direct-target="commbank">
+                            <span class="target-badge">Foundation</span>
+                            <div class="target-title">CommBank Staff</div>
+                            <div class="target-desc">BPoint CommBank Foundation. Direct supporter ID + card payment.</div>
+                        </div>
+                        <div class="target-card" data-direct-target="restoration">
+                            <span class="target-badge">Zero Lookup</span>
+                            <div class="target-title">Aus Restoration</div>
+                            <div class="target-desc">BPoint Restoration & Construction. Direct job ref + card payment.</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="grid-2col" style="grid-template-columns: 1.2fr 1fr; gap: 20px; margin-bottom: 20px;">
+                    <!-- Left: Input and Queue Controls -->
+                    <div class="glass-card glow-accent">
+                        <div class="flex-between" style="margin-bottom: 12px;">
+                            <h2 class="card-title mb-0"><span class="icon">💳</span> Card Input</h2>
+                            <span class="stat-pill" style="padding: 4px 10px; font-size: 0.75rem;" id="direct-queue-count">0 cards queued</span>
+                        </div>
+                        <p class="card-description">Paste any format (pan|mm|yy|cvv, spaces, colons, slashes, or names). Credentials are auto-parsed instantly.</p>
+                        
+                        <div class="form-group" style="margin-bottom: 14px;">
+                            <textarea id="direct-cards-input" rows="7" placeholder="John Doe|4564790011995921|03|27|157&#10;5425 2334 3010 9903 12/28 123&#10;4622630014363240:01:28:429"></textarea>
+                            <span class="field-error" id="error-direct-cards"></span>
+                        </div>
+
+                        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                            <div style="display: flex; align-items: center; gap: 6px;">
+                                <label style="font-size: 0.8rem; color: var(--text-muted);">Workers:</label>
+                                <select id="direct-concurrency" style="width: auto; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-subtle); font-size: 0.85rem;">
+                                    <option value="1">1 Worker</option>
+                                    <option value="2" selected>2 Workers</option>
+                                    <option value="3">3 Workers</option>
+                                </select>
+                            </div>
+                            <button type="button" class="btn btn-secondary" id="btn-direct-sample-cards" style="width: auto; padding: 8px 14px; font-size: 0.82rem;">📋 Insert Sample</button>
+                            <button type="button" class="btn btn-secondary" id="btn-direct-clear-queue" style="width: auto; padding: 8px 14px; font-size: 0.82rem;">Clear</button>
+                            <div style="flex: 1; display: flex; gap: 8px; justify-content: flex-end;">
+                                <button type="button" class="btn btn-secondary" id="btn-direct-stop" disabled style="width: auto; padding: 8px 16px;">⏹ Stop</button>
+                                <button type="button" class="btn btn-primary" id="btn-direct-start" style="width: auto; padding: 8px 20px;">🚀 Run Checks</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right: Live Execution Stats & Actions -->
+                    <div class="glass-card">
+                        <h2 class="card-title"><span class="icon">📊</span> Execution Metrics</h2>
+                        <div class="grid-3col" style="margin-bottom: 16px;">
+                            <div class="stat-pill"><div class="stat-label">Processed</div><div class="stat-value text-accent" id="direct-stat-processed">0</div></div>
+                            <div class="stat-pill"><div class="stat-label">Approved</div><div class="stat-value text-emerald" id="direct-stat-approved">0</div></div>
+                            <div class="stat-pill"><div class="stat-label">Declined</div><div class="stat-value text-rose" id="direct-stat-declined">0</div></div>
+                        </div>
+
+                        <div style="margin-bottom: 16px; padding: 14px 16px; background: rgba(0,0,0,0.2); border: 1px solid var(--border-glow); border-radius: 10px;">
+                            <div class="flex-between" style="margin-bottom: 8px;">
+                                <span style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase;">Batch Progress</span>
+                                <span style="font-size: 0.8rem; color: var(--text-secondary);" id="direct-stat-percent">0%</span>
+                            </div>
+                            <div style="width: 100%; height: 8px; background: rgba(255,255,255,0.05); border-radius: 4px; overflow: hidden;">
+                                <div id="direct-progress-bar" style="height: 100%; width: 0%; background: linear-gradient(90deg, #38bdf8, #10b981); border-radius: 4px; transition: width 0.3s ease;"></div>
+                            </div>
+                        </div>
+
+                        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                            <button type="button" class="btn btn-secondary" id="btn-direct-export-csv" style="flex: 1; padding: 10px 14px; font-size: 0.82rem;">📥 Export CSV</button>
+                            <button type="button" class="btn btn-secondary" id="btn-direct-copy-approved" style="flex: 1; padding: 10px 14px; font-size: 0.82rem;">📋 Copy Live Cards</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Live Results Table -->
+                <div class="glass-card" style="margin-bottom: 30px;">
+                    <div class="flex-between" style="margin-bottom: 12px;">
+                        <h2 class="card-title mb-0"><span class="icon">📜</span> Checkout Outcome Stream</h2>
+                        <button type="button" class="btn-icon" id="btn-direct-clear-results" style="font-size: 0.8rem;">Clear Table</button>
+                    </div>
+                    <div class="table-container" style="max-height: 440px; overflow-y: auto;">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Target Gateway</th>
+                                    <th>Card</th>
+                                    <th>Expiry</th>
+                                    <th>Status</th>
+                                    <th>Outcome Details</th>
+                                    <th>Duration</th>
+                                    <th>Screenshot</th>
+                                </tr>
+                            </thead>
+                            <tbody id="direct-results-body">
+                                <tr><td colspan="7" class="table-empty">Ready for run. Paste cards above and click "Run Checks".</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ═══ MODULE: LOGS ═══ -->
+        <div class="module-view" id="mod-logs">
+            <div class="module-header">
+                <button class="btn-back" data-nav="home">←</button>
+                <h2 class="module-title"><span class="title-accent">Database</span> Logs</h2>
+            </div>
+            <div class="module-body">
+                <div class="glass-card">
+                    <!-- Tabs Navigation Bar -->
+                    <div class="tabs-bar" style="display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 1px solid var(--glass-border); padding-bottom: 12px;">
+                        <button type="button" class="tab-btn active" data-db-tab="vin" style="background: rgba(255,255,255,0.06); border: 1px solid var(--glass-border); padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-primary); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🔍 VIN Searches</button>
+                        <button type="button" class="tab-btn" data-db-tab="plates" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🚗 Plate Finds</button>
+                        <button type="button" class="tab-btn" data-db-tab="checkout" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💳 Checkout Logs</button>
+                        <button type="button" class="tab-btn" data-db-tab="bpoint" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💰 BPoint Logs</button>
+                    </div>
+
+                    <div class="flex-between" style="margin-bottom:16px;">
+                        <div>
+                            <h2 class="card-title mb-0" id="db-history-title"><span class="icon">📜</span> VIN Search History</h2>
+                            <p class="card-description" id="db-history-desc" style="margin:4px 0 0;">Historical search results and outcomes.</p>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 14px;">
+                            <label style="display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--text-muted); cursor: pointer; user-select: none;">
+                                <input type="checkbox" id="db-filter-live" style="cursor: pointer; width: 16px; height: 16px; accent-color: #2ecc71;"> Live Only
+                            </label>
+                            <button type="button" class="btn btn-secondary" id="btn-export-live-cards" style="width:auto; padding:6px 12px; font-size:0.78rem;">📥 Export Live Cards</button>
+                            <button type="button" class="btn-icon btn-danger" id="btn-clear-history">🗑️ Clear</button>
+                        </div>
+                    </div>
+
+                    <!-- Tab 1: VIN Searches -->
+                    <div id="db-tab-vin" class="db-tab-content">
+                        <div class="table-container" style="max-height:600px; overflow-y:auto; margin-top:0;">
+                            <table class="data-table">
+                                <thead style="position:sticky;top:0;z-index:10;"><tr><th>VIN</th><th>Status</th><th>Card</th><th>Interests</th><th>Flags</th><th>Error</th><th style="text-align:center;">Screenshot</th></tr></thead>
+                                <tbody id="history-table-body"><tr><td colspan="7" class="table-empty">No searches recorded yet.</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Tab 2: Plate Finds -->
+                    <div id="db-tab-plates" class="db-tab-content" style="display: none;">
+                        <div class="table-container" style="max-height:600px; overflow-y:auto; margin-top:0;">
+                            <table class="data-table">
+                                <thead style="position:sticky;top:0;z-index:10;"><tr><th>Timestamp</th><th>Plate</th><th>Status</th></tr></thead>
+                                <tbody id="plate-history-table-body"><tr><td colspan="3" class="table-empty">No plates found yet.</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Tab 3: Checkout Logs -->
+                    <div id="db-tab-checkout" class="db-tab-content" style="display: none;">
+                        <div class="table-container" style="max-height:600px; overflow-y:auto; margin-top:0;">
+                            <table class="data-table">
+                                <thead style="position:sticky;top:0;z-index:10;"><tr><th>Plate</th><th>Status</th><th>Time</th><th>Details</th><th>Screenshot</th><th>Actions</th></tr></thead>
+                                <tbody id="checkout-history-table-body"><tr><td colspan="6" class="table-empty">No checkout records yet.</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Tab 4: BPoint Logs -->
+                    <div id="db-tab-bpoint" class="db-tab-content" style="display: none;">
+                        <div class="table-container" style="max-height:600px; overflow-y:auto; margin-top:0;">
+                            <table class="data-table">
+                                <thead style="position:sticky;top:0;z-index:10;"><tr><th>ID</th><th>Organisation</th><th>Outcome</th><th>Card</th><th>Details</th><th>Screenshot</th></tr></thead>
+                                <tbody id="bpoint-history-table-body"><tr><td colspan="6" class="table-empty">No BPoint records yet.</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ═══ MODULE: SYSTEM LOGS ═══ -->
+        <div class="module-view" id="mod-syslogs">
+            <div class="module-header">
+                <button class="btn-back" data-nav="home">←</button>
+                <h2 class="module-title"><span class="title-accent">System</span> Logs</h2>
+            </div>
+            <div class="module-body">
+                <div class="glass-card">
+                    <div class="flex-between" style="margin-bottom:18px;">
+                        <div>
+                            <h2 class="card-title mb-0"><span class="icon">🖥️</span> Worker Output</h2>
+                            <p class="card-description" style="margin:4px 0 0;">Background process logs and diagnostics.</p>
+                        </div>
+                        <div class="flex-center">
+                            <input type="number" id="syslogs-lines" value="100" style="width:90px;">
+                            <button type="button" class="btn btn-secondary" id="btn-refresh-syslogs" style="width:auto; padding:10px 16px;">Refresh</button>
+                        </div>
+                    </div>
+                    <pre id="syslogs-body" style="background:rgba(0,0,0,0.35); padding:18px; border-radius:var(--radius-md); color:var(--text-secondary); height:520px; overflow-y:auto; font-family:var(--font-mono); white-space:pre-wrap; font-size:0.82rem; border:1px solid var(--glass-border);">Loading logs…</pre>
+                </div>
+            </div>
+        </div>
+
+        <!-- ═══ MODULE: AUTODORK ═══ -->
+        <div class="module-view" id="mod-dork">
+            <div class="module-header">
+                <button class="btn-back" data-nav="home">←</button>
+                <h2 class="module-title"><span class="title-accent">Auto</span>Dork Scan</h2>
+            </div>
+            <div class="module-body" style="padding: 0; max-width: 100%; width: 100%;">
+                <div class="dork-app">
+                    <!-- Sidebar Navigation -->
+                    <aside class="sidebar">
+                      <div class="logo-container">
+                        <div class="logo-icon">AD</div>
+                        <div class="logo-text">AUTODORK</div>
+                      </div>
+                      <nav class="nav-links">
+                        <div class="nav-item active" id="dork-nav-dashboard" onclick="switchDorkTab('dork-dashboard')">
+                          <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"/></svg>
+                          <span>Dashboard</span>
+                        </div>
+                        <div class="nav-item" id="dork-nav-builder" onclick="switchDorkTab('dork-builder')">
+                          <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
+                          <span>Dork Builder</span>
+                        </div>
+                        <div class="nav-item" id="dork-nav-library" onclick="switchDorkTab('dork-library')">
+                          <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25"/></svg>
+                          <span>Dork Library</span>
+                        </div>
+                        <div class="nav-item" id="dork-nav-settings" onclick="switchDorkTab('dork-settings')">
+                          <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.43l-1.003.828c-.293.241-.438.613-.43.992a7.723 7.723 0 010 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.43l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.991l-1.004-.827a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.28z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                          <span>Settings</span>
+                        </div>
+                      </nav>
+                      <div class="sidebar-footer">
+                        <div class="status-indicator"></div>
+                        <div class="status-text">System operational</div>
+                      </div>
+                    </aside>
+
+                    <!-- Main Content -->
+                    <main class="main-content">
+                      
+                      <!-- PAGE: DASHBOARD -->
+                      <div id="dork-dashboard-page" class="page active">
+                        <header class="page-header">
+                          <div class="page-title">
+                            <h1>Scanner Dashboard</h1>
+                            <p>Define targets and analyze search vulnerability footprint.</p>
+                          </div>
+                          <div class="header-actions">
+                            <button class="btn btn-secondary" onclick="exportDorkData('json')">Export JSON</button>
+                            <button class="btn btn-secondary" onclick="exportDorkData('csv')">Export CSV</button>
+                          </div>
+                        </header>
+
+                        <!-- Configuration/Control Card -->
+                        <div class="input-panel glass">
+                          <div class="form-group">
+                            <label for="target-domain">Target Domain</label>
+                            <div class="input-with-button">
+                              <input type="text" id="target-domain" placeholder="e.g. example.com" value="">
+                              <button class="btn btn-primary" id="start-scan-btn" onclick="toggleDorkScan()">Start Footprint Scan</button>
+                              <button class="btn btn-secondary" id="launch-all-btn" onclick="launchAllDorks()" style="width: auto; padding: 12px 18px;">🌐 Launch All (Sequential)</button>
+                            </div>
+                            <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 8px;" id="api-status-hint">
+                              ⚠️ API keys not set. Scan will generate launch links to open tabs manually.
+                            </p>
+                          </div>
+
+                          <div class="form-group" style="margin-bottom: 0;">
+                            <label>Active Categories</label>
+                            <div class="category-filters" id="dashboard-filters">
+                              <!-- JS Populated Badges -->
+                            </div>
+                          </div>
+                        </div>
+
+                        <!-- Dashboard Layout: Left table, Right stats/charts -->
+                        <div class="dashboard-layout">
+                          <!-- Live Scan Feed -->
+                          <div class="results-panel glass">
+                            <div class="panel-header">
+                              <div class="panel-title">
+                                <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17.25v1.007a3 3 0 01-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0115 18.257V17.25m6-12V15a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 15V5.25m18 0A2.25 2.25 0 0018.75 3H5.25A2.25 2.25 0 003 5.25m18 0V12a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 12V5.25"/></svg>
+                                Dork Footprint Scan Logs
+                              </div>
+                              <span id="scan-progress-label" style="font-size: 0.85rem; color: var(--text-muted);">Idle</span>
+                            </div>
+
+                            <!-- Radar pulse placeholder when scanning -->
+                            <div id="radar-loader" class="radar-container" style="display: none;">
+                              <div class="radar">
+                                <span class="radar-logo">SCANNING</span>
+                              </div>
+                              <p style="color: var(--text-muted); font-size: 0.9rem;">Executing query modules...</p>
+                            </div>
+
+                            <div class="table-container" id="results-table-container">
+                              <table>
+                                <thead>
+                                  <tr>
+                                    <th>Module / Query</th>
+                                    <th>Category</th>
+                                    <th>Risk</th>
+                                    <th>Result / Action</th>
+                                  </tr>
+                                </thead>
+                                <tbody id="results-tbody">
+                                  <tr>
+                                    <td colspan="4" style="text-align: center; color: var(--text-muted);">
+                                      No scan execution data. Set target domain above to begin.
+                                    </td>
+                                  </tr>
+                                </tbody>
+                              </table>
+                            </div>
+
+                            <!-- AutoDork Scanner Terminal Log Feed -->
+                            <div class="table-container" style="max-height:180px; margin-top:20px; display:flex; flex-direction:column; background:rgba(0,0,0,0.15); border:1px solid var(--border-glow); border-radius:8px;">
+                              <div style="padding:10px 14px; border-bottom:1px solid var(--border-glow); font-weight:600; color:var(--accent-primary); font-size:0.82rem; text-transform:uppercase; letter-spacing:0.06em; display:flex; justify-content:space-between; align-items:center;">
+                                <span>🖥️ Live Footprint Terminal</span>
+                                <button type="button" class="btn-icon" onclick="clearDorkLogs()" style="padding: 2px 8px; font-size: 0.75rem;">Clear</button>
+                              </div>
+                              <pre id="dork-logs-body" style="padding:12px; margin:0; font-family:var(--font-family-mono); font-size:0.8rem; color:var(--text-secondary); white-space:pre-wrap; overflow-y:auto; height:130px;">Waiting to begin scan…</pre>
+                            </div>
+                          </div>
+
+                          <!-- Charts Side Panel -->
+                          <div style="display: flex; flex-direction: column; gap: 32px;">
+                            <div class="stat-card glass success">
+                              <div class="stat-label">Total Dorks Loaded</div>
+                              <div class="stat-value" id="stat-total-dorks">12</div>
+                            </div>
+                            
+                            <div class="stat-card glass critical">
+                              <div class="stat-label">High/Critical Alerts</div>
+                              <div class="stat-value" id="stat-alerts">0</div>
+                            </div>
+
+                            <div class="chart-card glass">
+                              <div class="panel-title" style="margin-bottom: 20px;">Risk Profile Distribution</div>
+                              <div class="chart-container">
+                                <canvas id="riskChart"></canvas>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- PAGE: DORK BUILDER -->
+                      <div id="dork-builder-page" class="page">
+                        <header class="page-header">
+                          <div class="page-title">
+                            <h1>Visual Dork Builder</h1>
+                            <p>Construct customized, complex search engine queries interactively.</p>
+                          </div>
+                        </header>
+
+                        <div class="glass" style="padding: 30px;">
+                          <div class="builder-grid">
+                            <div class="form-group">
+                              <label for="build-target">Target Domain (site:)</label>
+                              <input type="text" id="build-target" placeholder="example.com" oninput="updateDorkBuilder()">
+                            </div>
+                            <div class="form-group">
+                              <label for="build-filetype">File Type (filetype:)</label>
+                              <select id="build-filetype" onchange="updateDorkBuilder()">
+                                <option value="">-- Select or Type below --</option>
+                                <option value="sql">SQL Dump (.sql)</option>
+                                <option value="env">Environment (.env)</option>
+                                <option value="conf">Config (.conf, .config)</option>
+                                <option value="log">Logs (.log)</option>
+                                <option value="zip">Archives (.zip, .tar.gz)</option>
+                                <option value="pdf">Documents (.pdf)</option>
+                              </select>
+                            </div>
+                            <div class="form-group">
+                              <label for="build-inurl">URL Matches (inurl:)</label>
+                              <input type="text" id="build-inurl" placeholder="e.g. admin, wp-content" oninput="updateDorkBuilder()">
+                            </div>
+                            <div class="form-group">
+                              <label for="build-intitle">Title Matches (intitle:)</label>
+                              <input type="text" id="build-intitle" placeholder="e.g. Index of, Login" oninput="updateDorkBuilder()">
+                            </div>
+                            <div class="form-group">
+                              <label for="build-intext">Page Content (intext:)</label>
+                              <input type="text" id="build-intext" placeholder="e.g. DB_PASSWORD, exception" oninput="updateDorkBuilder()">
+                            </div>
+                            <div class="form-group">
+                              <label for="build-exclude">Exclude Terms (negations)</label>
+                              <input type="text" id="build-exclude" placeholder="e.g. -inurl:html, -wp-content" oninput="updateDorkBuilder()">
+                            </div>
+                            <div class="form-group">
+                              <label for="build-custom">Additional Operators / Keywords</label>
+                              <input type="text" id="build-custom" placeholder="e.g. &quot;index of /&quot;" oninput="updateDorkBuilder()">
+                            </div>
+                          </div>
+
+                          <div class="builder-result-panel">
+                            <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-muted);">Assembled Search Query:</div>
+                            <div class="dork-query-container">
+                              <span class="dork-query" id="builder-query-preview">site:example.com</span>
+                              <button class="copy-btn" onclick="copyDorkText('builder-query-preview')" title="Copy to clipboard">
+                                <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 01-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 011.5.124m7.5 10.376A8.965 8.965 0 0012 12.75a8.965 8.965 0 00-3.75 3.375m7.5 0.002H18a2.25 2.25 0 002.25-2.25V5.25A2.25 2.25 0 0018 3H6a2.25 2.25 0 00-2.25 2.25v1.365m14.25 9.635V5.25a.75.75 0 00-.75-.75H6.75a.75.75 0 00-.75.75v10.875c0 .414.336.75.75.75h10.5a.75.75 0 00.75-.75z"/></svg>
+                              </button>
+                            </div>
+                            <div style="display: flex; gap: 12px; margin-top: 10px;">
+                              <button class="btn btn-primary" onclick="launchDorkBuilderQuery()">Launch Search Engine</button>
+                              <button class="btn btn-secondary" onclick="resetDorkBuilder()">Clear Builder</button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- PAGE: DORK LIBRARY -->
+                      <div id="dork-library-page" class="page">
+                        <header class="page-header">
+                          <div class="page-title">
+                            <h1>Security Dork Templates</h1>
+                            <p>Browse pre-configured queries categorized by exploit/leak types.</p>
+                          </div>
+                          <div style="display: flex; gap: 12px; align-items: center;">
+                            <select id="library-severity-filter" onchange="filterDorkLibrary()" style="padding: 8px; background: var(--bg-primary); border: 1px solid var(--border-glow); border-radius: 8px; color: var(--text-main); height: 40px; margin: 0;">
+                              <option value="All">All Severities</option>
+                              <option value="Critical">Critical</option>
+                              <option value="High">High</option>
+                              <option value="Medium">Medium</option>
+                              <option value="Low">Low</option>
+                            </select>
+                            <input type="text" id="library-search" placeholder="Search templates..." style="width: 200px;" oninput="filterDorkLibrary()">
+                            <button class="btn btn-success" onclick="toggleAddCustomDorkForm(true)" style="width: auto; padding: 10px 16px;">➕ Add Template</button>
+                          </div>
+                        </header>
+
+                        <!-- Add Custom Dork Form -->
+                        <div class="glass" style="padding: 24px; margin-bottom: 28px; display: none;" id="add-custom-dork-form">
+                            <h3 style="font-size: 1.15rem; font-weight: 700; color: var(--accent-primary); margin-bottom: 18px; margin-top: 0;">➕ Add Custom Dork Template</h3>
+                            <div class="builder-grid" style="margin-bottom: 16px;">
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label for="custom-dork-title">Title</label>
+                                    <input type="text" id="custom-dork-title" placeholder="e.g. Exposed Config Backup">
+                                </div>
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label for="custom-dork-category">Category</label>
+                                    <select id="custom-dork-category">
+                                        <option value="Sensitive Directories">Sensitive Directories</option>
+                                        <option value="Configuration Files">Configuration Files</option>
+                                        <option value="Database Files">Database Files</option>
+                                        <option value="Backup Files">Backup Files</option>
+                                        <option value="Log Files">Log Files</option>
+                                        <option value="Login & Admin Portals">Login & Admin Portals</option>
+                                        <option value="Vulnerable Parameters">Vulnerable Parameters</option>
+                                        <option value="Cloud Storage">Cloud Storage</option>
+                                        <option value="Exposed Documents">Exposed Documents</option>
+                                        <option value="API Keys & Secrets">API Keys & Secrets</option>
+                                        <option value="Camera & IoT">Camera & IoT</option>
+                                        <option value="Source Code & Repositories">Source Code & Repositories</option>
+                                        <option value="Custom Dorks">Custom Dorks</option>
+                                    </select>
+                                </div>
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label for="custom-dork-severity">Severity</label>
+                                    <select id="custom-dork-severity">
+                                        <option value="Low">Low</option>
+                                        <option value="Medium" selected>Medium</option>
+                                        <option value="High">High</option>
+                                        <option value="Critical">Critical</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="custom-dork-query">Google Dork Query</label>
+                                <input type="text" id="custom-dork-query" placeholder="e.g. filetype:sql &quot;password&quot;">
+                            </div>
+                            <div class="form-group">
+                                <label for="custom-dork-desc">Description</label>
+                                <textarea id="custom-dork-desc" rows="2" placeholder="Describe the security impact..."></textarea>
+                            </div>
+                            <div style="display: flex; gap: 12px; margin-top: 8px;">
+                                <button type="button" class="btn btn-success" onclick="saveCustomDork()" style="width: auto; padding: 10px 20px;">Save Template</button>
+                                <button type="button" class="btn btn-secondary" onclick="toggleAddCustomDorkForm(false)" style="width: auto; padding: 10px 20px;">Cancel</button>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                          <label>Filter Categories</label>
+                          <div class="category-filters" id="library-filters">
+                            <div class="filter-badge active" onclick="filterDorkLibraryCategory('All')">All</div>
+                            <!-- Populated via JS -->
+                          </div>
+                        </div>
+
+                        <div class="dork-list" id="library-container">
+                          <!-- Populated via JS -->
+                        </div>
+                      </div>
+
+                      <!-- PAGE: SETTINGS -->
+                      <div id="dork-settings-page" class="page">
+                        <header class="page-header">
+                          <div class="page-title">
+                            <h1>Configuration Settings</h1>
+                            <p>Provide search keys for automation, or customize scan delays.</p>
+                          </div>
+                        </header>
+
+                        <div class="glass" style="padding: 30px; max-width: 700px;">
+                          <h3 style="margin-bottom: 20px; font-weight: 700; color: var(--accent-primary);">Google Custom Search API</h3>
+                          <div class="form-group">
+                            <label for="settings-api-key">Google Search API Key</label>
+                            <input type="password" id="settings-api-key" placeholder="AIzaSy...">
+                          </div>
+                          <div class="form-group">
+                            <label for="settings-cx">Search Engine ID (CX)</label>
+                            <input type="text" id="settings-cx" placeholder="e.g. a1b2c3d4e5f6g7h8i">
+                          </div>
+
+                          <hr style="border: 0; border-top: 1px solid var(--border-glow); margin: 30px 0;">
+
+                          <h3 style="margin-bottom: 20px; font-weight: 700; color: var(--accent-primary);">Scan Preferences</h3>
+                          <div class="form-group">
+                            <label for="settings-delay">Interval Delay (ms) - For manual launcher popups</label>
+                            <input type="number" id="settings-delay" value="1500" min="500" max="10000" style="width: 150px; padding: 12px; background: var(--bg-primary); border: 1px solid var(--border-glow); border-radius: 8px; color: var(--text-main);">
+                            <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 8px;">
+                              Delay between tab generations to avoid browser blockages.
+                            </p>
+                          </div>
+
+                          <div style="display: flex; gap: 12px; margin-top: 30px;">
+                            <button class="btn btn-success" onclick="saveDorkSettings()">Save Preferences</button>
+                            <button class="btn btn-secondary" onclick="resetDorkSettings()">Restore Defaults</button>
+                          </div>
+
+                          <div style="margin-top: 30px; padding: 16px; background: rgba(59, 130, 246, 0.05); border-left: 4px solid var(--accent-primary); border-radius: 4px;">
+                            <h4 style="font-weight: 600; margin-bottom: 6px;">How does this work?</h4>
+                            <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5;">
+                              If keys are provided, AutoDork query logs query Google directly and display live results in-app. If left blank, the app runs in **Manual Mode** where clicking "Launch Search Engine" or using "Footprint Scan" generates direct URL launcher boxes in the logs for individual testing.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                    </main>
+                  </div>
+
+                  <!-- Detail Information Side Drawer -->
+                  <div class="drawer" id="detail-drawer">
+                    <div class="drawer-header">
+                      <h2 style="font-size: 1.3rem; font-weight: 800; color: var(--text-main);">Dork Module Details</h2>
+                      <button class="copy-btn" onclick="toggleDorkDrawer(false)" style="padding: 6px;">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                      </button>
+                    </div>
+                    <div style="display: flex; flex-direction: column; gap: 18px; overflow-y: auto; flex-grow: 1;">
+                      <div>
+                        <span class="severity-badge" id="drawer-severity">CRITICAL</span>
+                      </div>
+                      <div>
+                        <h4 style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase;">Dork Title</h4>
+                        <p id="drawer-title" style="font-size: 1.1rem; font-weight: 600; margin-top: 4px;"></p>
+                      </div>
+                      <div>
+                        <h4 style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase;">Category</h4>
+                        <p id="drawer-category" style="margin-top: 4px;"></p>
+                      </div>
+                      <div>
+                        <h4 style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase;">Description</h4>
+                        <p id="drawer-desc" style="color: var(--text-muted); font-size: 0.95rem; margin-top: 4px; line-height: 1.5;"></p>
+                      </div>
+                      <div>
+                        <h4 style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase;">Generated Query</h4>
+                        <div class="dork-query-container" style="margin-top: 6px;">
+                          <span class="dork-query" id="drawer-query"></span>
+                          <button class="copy-btn" onclick="copyDorkText('drawer-query')" title="Copy query">
+                            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 01-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 011.5.124m7.5 10.376A8.965 8.965 0 0012 12.75a8.965 8.965 0 00-3.75 3.375m7.5 0.002H18a2.25 2.25 0 002.25-2.25V5.25A2.25 2.25 0 0018 3H6a2.25 2.25 0 00-2.25 2.25v1.365m14.25 9.635V5.25a.75.75 0 00-.75-.75H6.75a.75.75 0 00-.75.75v10.875c0 .414.336.75.75.75h10.5a.75.75 0 00.75-.75z"/></svg>
+                          </button>
+                        </div>
+                      </div>
+                      <div style="margin-top: 10px;">
+                        <button class="btn btn-primary" id="drawer-launch-btn" style="width: 100%;">Execute Dork Search</button>
+                      </div>
+                    </div>
+                  </div>
+        </div>
+
+        <!-- ═══ MODULE: PORTBEACON ═══ -->
+        <div class="module-view" id="mod-portbeacon">
+            <div class="module-header">
+                <button class="btn-back" data-nav="home">←</button>
+                <h2 class="module-title"><span class="title-accent">Port</span>Beacon Scanner</h2>
+            </div>
+            <div class="module-body">
+                <div class="beacon-app glass">
+                    <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-glow); padding-bottom:16px;">
+                        <div>
+                            <h2 style="font-family:var(--font-display); font-size:1.6rem; font-weight:800;">Stealth Recon Mapper</h2>
+                            <p style="color:var(--text-muted); font-size:0.9rem;">Map open host ports and grab system banners silently.</p>
+                        </div>
+                        <div style="display:flex; gap:12px; align-items:center;">
+                            <input type="text" id="beacon-target" placeholder="127.0.0.1 or domain.com" value="127.0.0.1" style="max-width:220px;">
+                            <input type="text" id="beacon-ports" placeholder="Ports (e.g. 22-80 or 80,443)" value="21-1000" style="max-width:180px;">
+                            <button class="btn btn-primary" id="btn-beacon-toggle" onclick="togglePortScan()" style="width:auto; padding:12px 24px;">🚀 Start Scan</button>
+                        </div>
+                    </div>
+
+                    <!-- Scan Profiles (Stealth delays) -->
+                    <div>
+                        <label style="display:block; margin-bottom:10px;">Stealth Scan Profiles</label>
+                        <div class="scan-profile-selector">
+                            <div class="profile-card active" id="profile-stealthy" onclick="selectScanProfile('stealthy', 200)">
+                                <div class="profile-name">Stealthy</div>
+                                <div class="profile-desc">200ms delay. Safe for IPS.</div>
+                            </div>
+                            <div class="profile-card" id="profile-normal" onclick="selectScanProfile('normal', 50)">
+                                <div class="profile-name">Normal</div>
+                                <div class="profile-desc">50ms delay. Balanced scan.</div>
+                            </div>
+                            <div class="profile-card" id="profile-intense" onclick="selectScanProfile('intense', 0)">
+                                <div class="profile-name">Intense</div>
+                                <div class="profile-desc">0ms delay. Rapid sweep.</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Beacon Layout: Left Radar, Right Nodes Grid -->
+                    <div class="beacon-layout">
+                        <!-- Radar Sweep Panel -->
+                        <div class="glass radar-panel">
+                            <div class="radar-canvas-container">
+                                <canvas id="radarSweep" class="radar-sweep-canvas" width="260" height="260"></canvas>
+                            </div>
+                            <div class="radar-meta-status" id="radar-status-text">SYSTEM STANDBY</div>
+                        </div>
+
+                        <!-- Ports Visualizer Grid & Log Table -->
+                        <div style="display:flex; flex-direction:column; gap:24px;">
+                            <div>
+                                <label style="display:block; margin-bottom:10px;">Port Status Map (Scanning Range)</label>
+                                <div class="ports-grid-container" id="beacon-grid-map">
+                                    <!-- Nodes dynamically populated -->
+                                    <div style="color:var(--text-muted); font-size:0.9rem; text-align:center; width:100%; padding:20px;">Grid uninitialized. Enter target and click start.</div>
+                                </div>
+                            </div>
+
+                            <!-- Open Ports Table -->
+                            <div class="table-container" style="background:rgba(16, 185, 129, 0.02); border-color:rgba(16, 185, 129, 0.1);">
+                                <table class="open-ports-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Port</th>
+                                            <th>State</th>
+                                            <th>Banner / Service Grabbed</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="beacon-tbody">
+                                        <tr>
+                                            <td colspan="3" style="text-align:center; color:var(--text-muted);">No open ports mapped.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    <!-- ═══ MODULE: DASHBOARD ═══ -->
+    <div class="module-view" id="mod-dashboard">
+        <div class="module-header">
+            <button class="btn-back" data-nav="home">←</button>
+            <h2 class="module-title"><span class="title-accent">Real-time</span> Dashboard</h2>
+        </div>
+        <div class="module-body">
+
+            <!-- Worker Stats Section -->
+            <div style="margin-bottom:24px;">
+                <h3 style="font-size:1rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.08em; margin-bottom:14px;">Worker Stats</h3>
+                <div class="grid-3col" style="margin-bottom:16px;">
+                    <div class="stat-pill"><div class="stat-label">Plates Checked</div><div class="stat-value" id="dash-plates">0</div></div>
+                    <div class="stat-pill"><div class="stat-label">Total Hits</div><div class="stat-value text-emerald" id="dash-hits">0</div></div>
+                    <div class="stat-pill"><div class="stat-label">Scan Rate</div><div class="stat-value text-accent" id="dash-rate">0/min</div></div>
+                </div>
+                <div class="grid-3col" style="margin-bottom:16px;">
+                    <div class="stat-pill"><div class="stat-label">Avg Latency</div><div class="stat-value text-accent" id="dash-latency">0.0s</div></div>
+                    <div class="stat-pill"><div class="stat-label">Current Delay</div><div class="stat-value text-muted" id="dash-delay">3.0s</div></div>
+                    <div class="stat-pill"><div class="stat-label">Pending Queue</div><div class="stat-value" id="dash-pending">0</div></div>
+                </div>
+                <div style="padding:16px 20px; background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px;">
+                    <div class="flex-between" style="margin-bottom:10px;">
+                        <span style="font-size:0.85rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em;">Scan Progress</span>
+                        <span id="dash-eta" style="font-size:0.85rem; color:var(--text-secondary);">ETA: —</span>
+                    </div>
+                    <div style="width:100%; height:8px; background:rgba(255,255,255,0.05); border-radius:4px; overflow:hidden;">
+                        <div id="dash-progress-bar" style="height:100%; width:0%; background:linear-gradient(90deg, var(--accent-primary), var(--accent-success)); border-radius:4px; transition:width 0.5s ease;"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Active Workers Table -->
+            <div style="margin-bottom:24px;">
+                <h3 style="font-size:1rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.08em; margin-bottom:14px;">Active Workers</h3>
+                <div style="background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px; overflow:hidden;">
+                    <table style="width:100%; border-collapse:collapse; font-size:0.85rem;">
+                        <thead>
+                            <tr style="border-bottom:1px solid var(--border-glow);">
+                                <th style="padding:10px 16px; text-align:left; color:var(--text-muted); font-weight:600;">Worker</th>
+                                <th style="padding:10px 16px; text-align:left; color:var(--text-muted); font-weight:600;">Plate</th>
+                                <th style="padding:10px 16px; text-align:left; color:var(--text-muted); font-weight:600;">Status</th>
+                                <th style="padding:10px 16px; text-align:left; color:var(--text-muted); font-weight:600;">Checked</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dash-workers-body">
+                            <tr><td colspan="4" style="text-align:center; padding:20px; color:var(--text-muted);">No active workers.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Proxy Health Grid -->
+            <div style="margin-bottom:24px;">
+                <div class="flex-between" style="margin-bottom:14px;">
+                    <h3 style="font-size:1rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.08em; margin:0;">Proxy Health</h3>
+                    <div style="display:flex; gap:10px; align-items:center;">
+                        <span id="dash-proxy-configured" style="font-size:0.8rem; color:var(--text-muted);"></span>
+                        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.85rem; color:var(--text-secondary);">
+                            <input type="checkbox" id="dash-proxy-toggle" style="accent-color:var(--accent-primary);"> Enable Proxy
+                        </label>
+                        <button id="dash-proxy-test-all" class="btn-secondary" style="padding:6px 14px; font-size:0.8rem;">Test All</button>
+                    </div>
+                </div>
+                <div id="dash-proxy-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:12px;">
+                    <div style="padding:16px; background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:10px; text-align:center; color:var(--text-muted);">No proxy data.</div>
+                </div>
+            </div>
+
+            <!-- Live CSV Preview -->
+            <div style="margin-bottom:24px;">
+                <div class="flex-between" style="margin-bottom:14px;">
+                    <h3 style="font-size:1rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.08em; margin:0;">Live CSV Preview</h3>
+                    <div style="display:flex; gap:10px; align-items:center;">
+                        <span id="dash-csv-total" style="font-size:0.8rem; color:var(--text-muted);">0 rows</span>
+                        <button id="dash-csv-refresh" class="btn-secondary" style="padding:6px 14px; font-size:0.8rem;">Refresh</button>
+                    </div>
+                </div>
+                <div style="background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px; overflow:hidden; max-height:400px; overflow-y:auto;">
+                    <table style="width:100%; border-collapse:collapse; font-size:0.82rem; font-family:var(--font-family-mono);">
+                        <thead style="position:sticky; top:0; background:var(--bg-secondary);">
+                            <tr style="border-bottom:1px solid var(--border-glow);">
+                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Timestamp</th>
+                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Plate</th>
+                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dash-csv-body">
+                            <tr><td colspan="3" style="text-align:center; padding:20px; color:var(--text-muted);">No data.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- PPSR Results -->
+            <div style="margin-bottom:24px;">
+                <div class="flex-between" style="margin-bottom:14px;">
+                    <h3 style="font-size:1rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.08em; margin:0;">PPSR Results</h3>
+                    <span id="dash-ppsr-total" style="font-size:0.8rem; color:var(--text-muted);">0 results</span>
+                </div>
+                <div style="background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px; overflow:hidden; max-height:350px; overflow-y:auto;">
+                    <table style="width:100%; border-collapse:collapse; font-size:0.82rem; font-family:var(--font-family-mono);">
+                        <thead style="position:sticky; top:0; background:var(--bg-secondary);">
+                            <tr style="border-bottom:1px solid var(--border-glow);">
+                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">VIN</th>
+                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Card</th>
+                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Status</th>
+                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Flags</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dash-ppsr-body">
+                            <tr><td colspan="4" style="text-align:center; padding:20px; color:var(--text-muted);">No PPSR results.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- WA Checkout Results -->
+            <div style="margin-bottom:24px;">
+                <div class="flex-between" style="margin-bottom:14px;">
+                    <h3 style="font-size:1rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.08em; margin:0;">WA Checkout Results</h3>
+                    <div style="display:flex; gap:10px; align-items:center;">
+                        <span id="dash-checkout-remaining" style="font-size:0.8rem; color:var(--text-muted);">0 in queue</span>
+                        <span id="dash-checkout-total" style="font-size:0.8rem; color:var(--text-muted);">0 results</span>
+                    </div>
+                </div>
+                <div style="background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px; overflow:hidden; max-height:350px; overflow-y:auto;">
+                    <table style="width:100%; border-collapse:collapse; font-size:0.82rem; font-family:var(--font-family-mono);">
+                        <thead style="position:sticky; top:0; background:var(--bg-secondary);">
+                            <tr style="border-bottom:1px solid var(--border-glow);">
+                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Plate</th>
+                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Status</th>
+                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Card</th>
+                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Time</th>
+                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dash-checkout-body">
+                            <tr><td colspan="5" style="text-align:center; padding:20px; color:var(--text-muted);">No checkout results.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    </div>
+
+    <!-- Toast Notifications -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <script src="/app.js?v=45"></script>
+</body>
+</html>

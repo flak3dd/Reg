@@ -1,0 +1,25 @@
+{
+  "name": "rego-ppsr-dashboard",
+  "version": "1.0.0",
+  "main": "dist/server.js",
+  "start": "node dist/server.js",
+  "type": "module",
+  "entryPoints": {
+    "server": "src/server.ts",
+    "checkout": "src/checkout.ts",
+    "checkout_helpers": "src/checkout_helpers.ts",
+    "bpoint_checkout": "src/bpoint_checkout.ts",
+    "browser": "src/browser.ts",
+    "seams": "src/seams.ts"
+  },
+  "scripts": {
+    "dev": "tsx src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "test": "vitest run"
+  },
+  "dependencies": ["playwright", "express", "ws", "playwright-extra"],
+  "devDependencies": ["tsx", "typescript", "vitest"],
+  "packages": ["root"],
+  "buildOutput": "dist"
+}

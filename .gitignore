@@ -1,0 +1,61 @@
+# Dependencies
+node_modules/
+venv/
+.venv/
+env/
+**/venv/
+**/node_modules/
+
+# Build
+dist/
+
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.Python
+*.egg-info/
+.eggs/
+.installed.cfg
+*.egg
+
+# Runtime / generated
+logs/
+screenshots/
+data/
+results/
+archive/captures/
+*.log
+rego_finder.log
+wa_progress.txt
+server.log
+results.csv
+ppsr_results.json
+
+# Env / secrets / local dumps
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.crt
+cards*.txt
+**/input_cards.txt
+extracted_cards.txt
+cookies.txt
+numbers.csv
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Local bulky / tool caches
+archive/
+.crush/
+
+*.tmp
