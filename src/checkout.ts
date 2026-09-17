@@ -34,6 +34,7 @@ import {
   clearRetestMode,
 } from './checkout_helpers.js';
 import { popNextPlate, markPlate, getQueue as plateGetQueue, clearQueue as plateClearQueue } from './plate_store.js';
+import { lookupBin, extractBin } from './bin_lookup.js';
 
 export {
   getSelectedTerm,
@@ -183,12 +184,19 @@ async function saveCheckoutResult(
     }
   }
 
+  const now = new Date().toISOString();
+  const binInfo = lookupBin(card_number);
+  const bin = binInfo?.bin || extractBin(card_number);
+
   const resultData = {
     plate,
-    timestamp: new Date().toISOString(),
+    timestamp: now,
+    transaction_date: now,
     status,
     card_number,
     card_last4,
+    bin,
+    bin_info: binInfo,
     card_expiry,
     card_cvv,
     cardholder_name,

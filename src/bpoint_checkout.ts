@@ -10,6 +10,7 @@ import {
   suggestBestCard, recordCardOutcome, analyzePageStructure,
   type FieldInfo, type AIOutcome,
 } from './ai_helper.js';
+import { lookupBin, extractBin } from './bin_lookup.js';
 
 // --- Configuration & Paths ---
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -1412,11 +1413,14 @@ async function processBPointPage(page: Page, config: BPointPageConfig, totalPage
     finalUrl: null as string | null,
     pageText: null as string | null,
     timestamp: new Date().toISOString(),
+    transaction_date: new Date().toISOString(),
     status: 'UNKNOWN',
     paymentOutcome: 'UNKNOWN',
     cardWorked: null as boolean | null,
     card_last4: null as string | null,
     card_number: null as string | null,
+    bin: null as string | null,
+    bin_info: null as any,
     card_expiry: null as string | null,
     card_cvv: null as string | null,
     cardholder_name: null as string | null,
@@ -1793,8 +1797,11 @@ async function processBPointPage(page: Page, config: BPointPageConfig, totalPage
           if (usedCard) {
             const pan = String(usedCard.number || '').replace(/\s/g, '');
             const l4 = pan.replace(/\D/g, '').slice(-4);
+            const binInfo = lookupBin(pan);
             result.card_number = pan || null;
             result.card_last4 = l4 || null;
+            result.bin = binInfo?.bin || extractBin(pan) || null;
+            result.bin_info = binInfo;
             result.card_expiry = `${usedCard.expiryMonth}/${usedCard.expiryYear}`;
             result.card_cvv = null;
             result.cardholder_name = usedCard.holderName;

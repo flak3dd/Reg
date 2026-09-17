@@ -26,6 +26,7 @@ import {
 } from './checkout_helpers.js';
 import { popNextPlate, markPlate, getQueue as plateGetQueue } from './plate_store.js';
 import { classifyCheckoutOutcome } from './seams.js';
+import { lookupBin, extractBin } from './bin_lookup.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(currentDir, '..');
@@ -108,8 +109,12 @@ export interface DirectCheckoutResult {
   target_name: string;
   card_last4: string;
   card_number_masked: string;
+  bin?: string | null;
+  bin_info?: any;
+  plate?: string;
   details: string;
   timestamp: string;
+  transaction_date?: string;
   duration: string;
   screenshot?: string;
   error?: string;
@@ -844,6 +849,10 @@ async function runBPointDirectTarget(
       recordLiveCard(card, target.id, outcomeReason);
     }
 
+    const now = new Date().toISOString();
+    const binInfo = lookupBin(pan);
+    const bin = binInfo?.bin || extractBin(pan);
+
     return {
       success: outcome === 'APPROVED',
       outcome,
@@ -851,8 +860,11 @@ async function runBPointDirectTarget(
       target_name: target.name,
       card_last4: l4,
       card_number_masked: maskPan(pan),
+      bin,
+      bin_info: binInfo,
       details: outcomeReason || (outcome === 'TIMEOUT' ? 'No terminal outcome received within 20s' : 'Declined'),
-      timestamp: new Date().toISOString(),
+      timestamp: now,
+      transaction_date: now,
       duration: elapsed,
       screenshot: `/screenshots/direct_checkout/${screenshotFile}`,
     };
@@ -1125,6 +1137,10 @@ async function runWaDotTarget(
       recordLiveCard(card, 'wa_dot', outcomeReason);
     }
 
+    const now = new Date().toISOString();
+    const binInfo = lookupBin(pan);
+    const bin = binInfo?.bin || extractBin(pan);
+
     return {
       success: outcome === 'APPROVED',
       outcome,
@@ -1132,8 +1148,11 @@ async function runWaDotTarget(
       target_name: target.name,
       card_last4: l4,
       card_number_masked: maskPan(pan),
+      bin,
+      bin_info: binInfo,
       details: outcomeReason || (outcome === 'TIMEOUT' ? 'Timeout awaiting payment confirmation' : 'Declined'),
-      timestamp: new Date().toISOString(),
+      timestamp: now,
+      transaction_date: now,
       duration: elapsed,
       screenshot: `/screenshots/direct_checkout/${screenshotFile}`,
     };

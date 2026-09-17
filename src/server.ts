@@ -34,6 +34,7 @@ import { createPaymentFlowController } from './payment_flow.js';
 import { sessions } from './sessions.js';
 import { pythonExecutable } from './python.js';
 import { TOP_5_TARGETS, runDirectCheckout } from './direct_checkout.js';
+import { enrichTransactionRecord, lookupBin, extractBin } from './bin_lookup.js';
 export { sessions };
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1991,7 +1992,11 @@ app.get('/api/bpoint/status', (req, res) => {
 
 app.get('/api/bpoint/results', (req, res) => {
   // Limit tail to last 200 results; Database BPoint Logs show full PAN (CVV stripped).
-  res.json(getJsonTail(BPOINT_RESULTS_FILE, 200).map((r) => redactCardForClient(r, { keepPan: true })));
+  res.json(
+    getJsonTail(BPOINT_RESULTS_FILE, 200)
+      .map((r) => redactCardForClient(r, { keepPan: true }))
+      .map((r) => enrichTransactionRecord(r))
+  );
 });
 
 // ─── WA Checkout Controller Routes (adopted from ppsr/app.py) ────────────────
@@ -2005,7 +2010,8 @@ app.get('/api/checkout/history', (req, res) => {
   const rows = getJsonTail(WA_CHECKOUT_RESULTS, 800)
     .filter(isCheckoutLiveOrFailResult)
     .slice(-500)
-    .map((r) => redactCardForClient(r, { keepPan: true }));
+    .map((r) => redactCardForClient(r, { keepPan: true }))
+    .map((r) => enrichTransactionRecord(r));
   res.json(rows);
 });
 

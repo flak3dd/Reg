@@ -66,10 +66,13 @@ export interface PayStatusDto {
   recent_outcomes: Array<{
     id: string;
     card_last4: string; // Last 4 digits only (Strict Security Invariant)
+    bin?: string; // 6-digit BIN prefix (e.g. "401200")
+    bin_info?: string; // e.g. "Visa Debit (AU)"
     brand?: 'visa' | 'mastercard' | 'unknown';
     target: string;
     outcome: 'APPROVED' | 'DECLINED' | 'TIMEOUT' | 'ERROR';
     timestamp: string;
+    transaction_date?: string;
     details?: string;
   }>;
 }

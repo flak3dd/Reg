@@ -70,13 +70,23 @@ export default function PayScreen() {
       <View style={styles.section}>
         <Text style={typography.title2}>Recent Outcomes</Text>
         {[
-          { id: '1', last4: '8821', brand: 'VISA', status: 'APPROVED', time: '10:41 AM' },
-          { id: '2', last4: '3104', brand: 'MC', status: 'APPROVED', time: '10:37 AM' },
-          { id: '3', last4: '9012', brand: 'VISA', status: 'DECLINED', time: '10:29 AM' },
+          { id: '1', last4: '8821', bin: '456488', bin_info: 'CBA • Visa Credit (AU)', brand: 'VISA', status: 'APPROVED', time: '18/09/2026, 10:41 AM' },
+          { id: '2', last4: '3104', bin: '559276', bin_info: 'CBA • Mastercard Debit (AU)', brand: 'MC', status: 'APPROVED', time: '18/09/2026, 10:37 AM' },
+          { id: '3', last4: '9012', bin: '401200', bin_info: 'Westpac • Visa Debit (AU)', brand: 'VISA', status: 'DECLINED', time: '18/09/2026, 10:29 AM' },
         ].map((item) => (
           <View key={item.id} style={styles.outcomeRow}>
             <View>
-              <Text style={typography.monoMetric}>•••• {item.last4} ({item.brand})</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={typography.monoMetric}>•••• {item.last4} ({item.brand})</Text>
+                {item.bin && (
+                  <View style={{ backgroundColor: colors.skyBg, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2 }}>
+                    <Text style={{ color: colors.sky, fontSize: 10, fontWeight: '700' }}>BIN {item.bin}</Text>
+                  </View>
+                )}
+              </View>
+              {item.bin_info && (
+                <Text style={{ fontSize: 11, color: colors.textSecondary, marginTop: 2 }}>{item.bin_info}</Text>
+              )}
               <Text style={typography.footnote}>{item.time} • Automated Checkout</Text>
             </View>
             <View

@@ -685,6 +685,35 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    function renderCardAndBinHtml(row) {
+        const cardPan = row.card_number ? String(row.card_number).replace(/\s/g, '') : '';
+        const cardLast4 = row.card_last4 || (cardPan ? cardPan.replace(/\D/g, '').slice(-4) : '');
+        const cardDisplay = cardPan || (cardLast4 ? `****${cardLast4}` : '—');
+
+        const bin = row.bin || (cardPan && cardPan.length >= 6 ? cardPan.slice(0, 6) : null);
+        const binInfo = row.bin_info;
+        let binBadge = '';
+        if (bin) {
+            let label = `BIN: ${bin}`;
+            if (binInfo && binInfo.brand) {
+                label += ` • ${binInfo.brand}`;
+                if (binInfo.type && binInfo.type !== 'UNKNOWN') label += ` ${binInfo.type}`;
+                if (binInfo.countryCode) label += ` (${binInfo.countryCode})`;
+            } else if (cardPan) {
+                const brand = cardPan.startsWith('4') ? 'VISA' : (cardPan.startsWith('5') ? 'MC' : (cardPan.startsWith('3') ? 'AMEX' : ''));
+                if (brand) label += ` • ${brand}`;
+            }
+            binBadge = `<div style="margin-top:3px;"><span class="badge" style="background:rgba(14,165,233,0.15);color:#38bdf8;border:1px solid rgba(14,165,233,0.3);font-size:0.7rem;padding:2px 6px;letter-spacing:0.3px;">${label}</span></div>`;
+        }
+
+        let extra = '';
+        if (row.card_expiry || row.card_cvv || row.cardholder_name) {
+            extra = `<div class="text-muted" style="font-size:0.7rem;margin-top:2px;">${row.cardholder_name ? row.cardholder_name + ' • ' : ''}${row.card_expiry || ''} ${row.card_cvv ? '• ' + row.card_cvv : ''}</div>`;
+        }
+
+        return `<div style="line-height:1.3;"><span class="code" style="font-size:0.78rem;">${cardDisplay}</span>${binBadge}${extra}</div>`;
+    }
+
     async function fetchCheckoutHistory(liveOnly) {
         if (!checkoutHistoryTableBody) return;
         try {
@@ -699,29 +728,22 @@ document.addEventListener('DOMContentLoaded', () => {
             if (liveOnly) {
                 results = results.filter(row => row.status === 'SUCCESS');
             }
-            if (results.length === 0) { checkoutHistoryTableBody.innerHTML = '<tr><td colspan="6" class="table-empty">No checkout records yet.</td></tr>'; return; }
+            if (results.length === 0) { checkoutHistoryTableBody.innerHTML = '<tr><td colspan="7" class="table-empty">No checkout records yet.</td></tr>'; return; }
             checkoutHistoryTableBody.innerHTML = '';
             [...results].reverse().forEach(row => {
                 const tr = document.createElement('tr');
                 const badge = row.status === 'SUCCESS' ? '<span class="badge badge-live">SUCCESS</span>' : `<span class="badge badge-error">${row.status}</span>`;
-                const time = row.timestamp ? new Date(row.timestamp).toLocaleString() : '—';
-                let cardInfo = '—';
-                if (row.card_number) {
-                  cardInfo = `${row.card_number}`;
-                  if (row.card_expiry || row.card_cvv || row.cardholder_name) {
-                    cardInfo += ` | ${row.card_expiry || ''} | ${row.card_cvv || ''}`;
-                    if (row.cardholder_name) cardInfo = `${row.cardholder_name} ` + cardInfo;
-                  }
-                }
+                const timeStr = row.transaction_date_formatted || (row.transaction_date ? new Date(row.transaction_date).toLocaleString() : (row.timestamp ? new Date(row.timestamp).toLocaleString() : '—'));
+                const cardAndBinHtml = renderCardAndBinHtml(row);
                 const screenshotLink = row.screenshot ? `<a href="/screenshots/wa_checkout/${row.screenshot}" target="_blank" style="text-decoration:none;font-size:1.1rem;display:inline-block;padding:0 5px;" title="View Screenshot">📸</a>` : '—';
                 const retestBtn = buildCheckoutRetestButton(row);
-                tr.innerHTML = `<td class="code">${row.plate || '—'}</td><td>${badge}</td><td class="text-muted" style="font-size:0.8rem;">${time}</td><td class="text-secondary" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(row.outcome_reason||'')}">${row.outcome_reason||'—'}</td><td class="code" style="font-size:0.75rem;">${cardInfo} ${screenshotLink}</td><td style="white-space:nowrap; text-align:center;">${retestBtn || '—'}</td>`;
+                tr.innerHTML = `<td class="code">${row.plate || '—'}</td><td>${badge}</td><td class="text-muted" style="font-size:0.8rem;white-space:nowrap;"><span style="color:var(--text-primary);font-weight:500;">${timeStr}</span></td><td>${cardAndBinHtml}</td><td class="text-secondary" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(row.outcome_reason||'')}">${row.outcome_reason||'—'}</td><td style="text-align:center;">${screenshotLink}</td><td style="white-space:nowrap; text-align:center;">${retestBtn || '—'}</td>`;
                 checkoutHistoryTableBody.appendChild(tr);
             });
             bindCheckoutRetestButtons(checkoutHistoryTableBody);
         } catch (e) {
             console.error(e);
-            checkoutHistoryTableBody.innerHTML = '<tr><td colspan="6" class="table-empty text-rose">Error loading history.</td></tr>';
+            checkoutHistoryTableBody.innerHTML = '<tr><td colspan="7" class="table-empty text-rose">Error loading history.</td></tr>';
         }
     }
 
@@ -734,7 +756,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (liveOnly) {
                 results = results.filter(row => row.paymentOutcome === 'APPROVED' || row.cardWorked === true);
             }
-            if (results.length === 0) { bpointHistoryTableBody.innerHTML = '<tr><td colspan="6" class="table-empty">No BPoint records yet.</td></tr>'; return; }
+            if (results.length === 0) { bpointHistoryTableBody.innerHTML = '<tr><td colspan="7" class="table-empty">No BPoint records yet.</td></tr>'; return; }
             bpointHistoryTableBody.innerHTML = '';
             [...results].reverse().forEach(r => {
                 const tr = document.createElement('tr');
@@ -745,19 +767,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     outcome === 'ERROR' ? '<span class="badge badge-error">ERROR</span>' :
                     outcome === 'PENDING' ? '<span class="badge badge-running">PENDING</span>' :
                     `<span class="badge badge-running">${outcome}</span>`;
-                const cardPan = r.card_number ? String(r.card_number).replace(/\s/g, '') : '';
-                const cardLast4 = r.card_last4 || (cardPan ? cardPan.replace(/\D/g, '').slice(-4) : '');
-                const cardDisplay = cardPan || (cardLast4 ? `****${cardLast4}` : '—');
+                const timeStr = r.transaction_date_formatted || (r.transaction_date ? new Date(r.transaction_date).toLocaleString() : (r.timestamp ? new Date(r.timestamp).toLocaleString() : '—'));
+                const cardAndBinHtml = renderCardAndBinHtml(r);
                 const details = r.error ? r.error : (r.cardDetails || []).join(', ') || '—';
                 const screenshotPath = r.screenshotPath ? r.screenshotPath.replace(/^.*\/screenshots\//, '') : '';
                 const screenshot = screenshotPath ? `<a href="/screenshots/${screenshotPath}" target="_blank" style="text-decoration:none;font-size:1.1rem;display:inline-block;padding:0 5px;" title="View Screenshot">📸</a>` : '—';
-                const time = r.timestamp ? new Date(r.timestamp).toLocaleString() : '—';
-                tr.innerHTML = `<td class="code">${r.id || '—'}</td><td style="font-size:0.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${r.organisation||''}">${r.organisation || '—'}</td><td>${badge}</td><td class="code" style="font-size:0.75rem;">${cardDisplay}</td><td class="text-secondary" style="font-size:0.78rem;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${details}">${details}</td><td>${screenshot}</td>`;
+                tr.innerHTML = `<td class="code">${r.id || '—'}</td><td style="font-size:0.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${r.organisation||''}">${r.organisation || '—'}</td><td>${badge}</td><td class="text-muted" style="font-size:0.8rem;white-space:nowrap;"><span style="color:var(--text-primary);font-weight:500;">${timeStr}</span></td><td>${cardAndBinHtml}</td><td class="text-secondary" style="font-size:0.78rem;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${details}">${details}</td><td style="text-align:center;">${screenshot}</td>`;
                 bpointHistoryTableBody.appendChild(tr);
             });
         } catch (e) {
             console.error(e);
-            bpointHistoryTableBody.innerHTML = '<tr><td colspan="6" class="table-empty text-rose">Error loading BPoint history.</td></tr>';
+            bpointHistoryTableBody.innerHTML = '<tr><td colspan="7" class="table-empty text-rose">Error loading BPoint history.</td></tr>';
         }
     }
 
