@@ -69,6 +69,20 @@ HITS_FILE.parent.mkdir(parents=True, exist_ok=True)
 WA_HITS_FILE.parent.mkdir(parents=True, exist_ok=True)
 STATUS_FILE.parent.mkdir(parents=True, exist_ok=True)
 START_INDEX = 0x1abb011
+LOOKUP_URL = 'https://online.transport.wa.gov.au/webExternal/accountlookup/'
+TRANSIENT_NAV_MARKERS = (
+    'err_aborted',
+    'frame was detached',
+    'target closed',
+    'has been closed',
+    'navigation failed because page was closed',
+    'net::err_connection_reset',
+    'net::err_connection_refused',
+    'net::err_network_changed',
+    'net::err_internet_disconnected',
+    'net::err_timed_out',
+    'timeout',
+)
 
 # State
 class RegoState:
@@ -129,6 +143,67 @@ except ImportError:
     AsyncNewContext = None
 
 hits_lock = asyncio.Lock()
+
+
+def is_transient_nav_error(exc) -> bool:
+    """True for aborted/detached navigations that should be retried, not treated as fatal."""
+    msg = str(exc).lower()
+    return any(marker in msg for marker in TRANSIENT_NAV_MARKERS)
+
+
+def _loop_exception_handler(loop, context):
+    """Playwright often fails a background navigation Future after the awaited goto returns or the page is closed."""
+    exc = context.get('exception')
+    if exc is not None and is_transient_nav_error(exc):
+        logging.warning(
+            "Worker navigation aborted (ignored): %s",
+            str(exc).split('\n', 1)[0],
+        )
+        return
+    loop.default_exception_handler(context)
+
+
+async def goto_with_retry(page, url, retries=3, timeout=25000):
+    last_err = None
+    for attempt in range(retries):
+        try:
+            await page.goto(url, wait_until='domcontentloaded', timeout=timeout)
+            return page
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            last_err = e
+            if not state.is_running:
+                # Scanner is stopping — retrying against a closing browser is pointless.
+                raise
+            if not is_transient_nav_error(e) or attempt == retries - 1:
+                raise
+            logging.warning(
+                "Lookup navigation retry %s/%s: %s",
+                attempt + 1,
+                retries,
+                str(e).split('\n', 1)[0],
+            )
+            try:
+                await page.reload(wait_until='domcontentloaded', timeout=20000)
+            except Exception:
+                pass
+            await asyncio.sleep(1.5 * (attempt + 1))
+    raise last_err
+
+
+async def _close_context(context):
+    if not context:
+        return
+    try:
+        for p in list(context.pages):
+            try:
+                await p.close()
+            except Exception:
+                pass
+        await context.close()
+    except Exception:
+        pass
 
 async def _append_text(path, text):
     def _write():
@@ -240,8 +315,8 @@ async def run_worker(worker_id, browser, manager, semaphore):
                 
                 page = await context.new_page()
                 await stealth_async(page)
-                
-                await page.goto('https://online.transport.wa.gov.au/webExternal/accountlookup/', timeout=25000)
+
+                await goto_with_retry(page, LOOKUP_URL)
                 t_loaded = time.time()
                 page_latency = t_loaded - t_start
                 state.latency_history.append(page_latency)
@@ -314,7 +389,12 @@ async def run_worker(worker_id, browser, manager, semaphore):
                         feedback_text = " ".join(feedback_texts).lower().strip()
                         if feedback_text:
                             is_error = True
-                            logging.info(f"Worker {worker_id} - {plate}: Feedback error: {feedback_text}")
+                            # Known "not found" feedback is already reported by the
+                            # Not found / Error branches below — only genuinely
+                            # unexpected feedback gets its own log line (avoids
+                            # alarming red "Feedback error" noise for normal misses).
+                            if not any(ind in feedback_text for ind in error_indicators):
+                                logging.info(f"Worker {worker_id} - {plate}: Feedback notice: {feedback_text}")
                     except Exception as e:
                         logging.error(f"Worker {worker_id} failed to read feedback panel text: {e}")
                 
@@ -508,6 +588,10 @@ def _thread_entry():
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     state._loop = loop
+    # Route unretrieved Playwright futures (e.g. TargetClosedError when the
+    # browser closes mid-navigation during shutdown) through our handler so they
+    # are logged as an ignorable warning instead of a full red ERROR traceback.
+    loop.set_exception_handler(_loop_exception_handler)
     try:
         loop.run_until_complete(run_async_loop())
     except asyncio.CancelledError:

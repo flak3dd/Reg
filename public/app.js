@@ -13,89 +13,377 @@ document.addEventListener('DOMContentLoaded', () => {
         return digits.replace(/(\d{4})(?=\d)/g, '$1 ').trim();
     }
 
+    const FIRST_NAMES = [
+        'James', 'Oliver', 'William', 'Jack', 'Noah', 'Thomas', 'Lucas', 'Liam', 'Alexander', 'Ethan',
+        'Henry', 'Max', 'Charlie', 'Samuel', 'Benjamin', 'Daniel', 'Matthew', 'Harry', 'Mason', 'Leo',
+        'Charlotte', 'Olivia', 'Amelia', 'Isla', 'Mia', 'Ava', 'Grace', 'Chloe', 'Willow', 'Sophie',
+        'Emily', 'Ella', 'Harper', 'Zoe', 'Ruby', 'Evie', 'Sarah', 'Emma', 'Jessica', 'Georgia',
+        'David', 'John', 'Michael', 'Robert', 'Daniel', 'Christopher', 'Ryan', 'Nathan', 'Caleb', 'Isaac'
+    ];
+
+    const LAST_NAMES = [
+        'Smith', 'Jones', 'Williams', 'Brown', 'Wilson', 'Taylor', 'Johnson', 'White', 'Martin', 'Anderson',
+        'Thompson', 'Nguyen', 'Thomas', 'Walker', 'Harris', 'Lee', 'Ryan', 'Robinson', 'Kelly', 'King',
+        'Davis', 'Wright', 'Evans', 'Clark', 'Roberts', 'Hall', 'Campbell', 'Edwards', 'Turner', 'Phillips',
+        'Miller', 'Watson', 'Cooper', 'Peterson', 'Collins', 'Hughes', 'Bennett', 'Carter', 'Stewart', 'Morgan'
+    ];
+
+    function generateRandomName() {
+        const first = FIRST_NAMES[Math.floor(Math.random() * FIRST_NAMES.length)];
+        const last = LAST_NAMES[Math.floor(Math.random() * LAST_NAMES.length)];
+        return `${first} ${last}`;
+    }
+
+    // Restrict a cardholder name to a maximum of two words (First Last).
+    function capCardholderName(name) {
+        const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+        return words.slice(0, 2).join(' ');
+    }
+
+    function formatCardToPipe(card) {
+        if (!card) return '';
+        const name = card.cardholder_name && card.cardholder_name !== 'Valued Customer' && card.cardholder_name !== 'Unknown'
+            ? capCardholderName(card.cardholder_name)
+            : generateRandomName();
+        const pan = String(card.card_number || '').replace(/[\s-]/g, '');
+        const mm = String(card.expiry_month || '12').padStart(2, '0');
+        const yy = String(card.expiry_year || '27').slice(-2);
+        const cvv = String(card.cvv || '');
+        return `${name}|${pan}|${mm}|${yy}|${cvv}`;
+    }
+
+    // Insert auto-formatted card text the way a native paste would: replace
+    // the active selection (select-all + paste starts fresh instead of
+    // appending the old cards back), otherwise append on its own lines at
+    // the end of the textarea.
+    function applyPastedCards(ta, piped) {
+        const s = ta.selectionStart ?? ta.value.length;
+        const e = ta.selectionEnd ?? s;
+        if (e > s) {
+            ta.value = ta.value.slice(0, s) + piped + ta.value.slice(e);
+            ta.selectionStart = ta.selectionEnd = s + piped.length;
+        } else {
+            const cur = ta.value.trim();
+            ta.value = cur ? `${cur}\n${piped}` : piped;
+            ta.selectionStart = ta.selectionEnd = ta.value.length;
+        }
+        ta.scrollTop = ta.scrollHeight;
+    }
+
+    function luhnValid(pan) {
+        const digits = String(pan || '').replace(/\D/g, '');
+        if (digits.length < 13 || digits.length > 19) return false;
+        let sum = 0, dbl = false;
+        for (let i = digits.length - 1; i >= 0; i--) {
+            let d = digits.charCodeAt(i) - 48;
+            if (dbl) { d *= 2; if (d > 9) d -= 9; }
+            sum += d;
+            dbl = !dbl;
+        }
+        return sum % 10 === 0;
+    }
+
+    function plausibleIin(pan) {
+        if (!/^\d{13,19}$/.test(pan)) return false;
+        const n = pan.charCodeAt(0) - 48;
+        const n2 = pan.charCodeAt(1) - 48;
+        if (n === 4) return true;
+        if (n === 2) return true;
+        if (n === 5 && n2 >= 1 && n2 <= 5) return true;
+        if (n === 3 && (n2 === 4 || n2 === 7)) return true;
+        if (n === 6) return true;
+        return false;
+    }
+
+    // Digit runs longer than 19 digits have foreign digits glued to the PAN
+    // (e.g. "External Order ID: 12140682" + "4363952101206451").
+    function bestGluedSuffix(run) {
+        let best = null, bestScore = 0;
+        for (let len = 13; len <= 19 && len <= run.length; len++) {
+            const cand = run.slice(run.length - len);
+            let score = 0;
+            if (plausibleIin(cand)) score += 25;
+            if (luhnValid(cand)) score += 20;
+            if (len === 16) score += 30;
+            else if (len === 15 && (cand.startsWith('34') || cand.startsWith('37'))) score += 20;
+            else if (len === 19) score += 10;
+            if (score > bestScore) { bestScore = score; best = cand; }
+        }
+        return best && (plausibleIin(best) || luhnValid(best)) ? best : null;
+    }
+
+    // Locate every card number candidate in a line: cleanly delimited PANs
+    // (13-19 digits, optionally spaced/hyphenated) and PANs glued inside
+    // longer digit runs (order IDs etc.) via suffix scoring.
+    function findPanCandidates(raw) {
+        const out = [];
+        const formatted = /(?:^|[^\d])(\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{1,7}|\d{13,19})(?:[^\d]|$)/g;
+        let m;
+        while ((m = formatted.exec(raw)) !== null) {
+            const prefixLen = m[0].startsWith(m[1]) ? 0 : 1;
+            const start = m.index + prefixLen;
+            const pan = m[1].replace(/[\s-]/g, '');
+            // A clean delimiter alone is not proof of a card: phone numbers,
+            // reference IDs and dates are also 13-19 digit runs. Require a
+            // plausible issuer prefix or a Luhn pass so dump lines with a
+            // phone/IP don't mint phantom cards in the queue.
+            if (!plausibleIin(pan) && !luhnValid(pan)) continue;
+            out.push({ pan, start, end: start + m[1].length });
+        }
+        const runs = /\d+/g;
+        let r;
+        while ((r = runs.exec(raw)) !== null) {
+            const digits = r[0];
+            if (digits.length < 20) continue; // 13-19 digit runs are already matched above
+            const suffix = bestGluedSuffix(digits);
+            if (suffix) out.push({ pan: suffix, start: r.index + digits.length - suffix.length, end: r.index + digits.length });
+        }
+        out.sort((a, b) => a.start - b.start);
+        return out;
+    }
+
+    const NAME_NOISE_WORD_RE = /^(cvv|cvc|csc|cvn|ccnum|exp|expiry|expires|date|card|num|number|pan|visa|mastercard|amex|order|bin|bank|brand|country|address|zip|postal|phone|email|check|results|unknown|city|state|dob|live|external|code|holder|name)$/i;
+
+    // Score how much a cleaned text segment looks like a person's name (0 = not a name).
+    function personNameScore(segment) {
+        const words = segment.split(/\s+/).filter(Boolean);
+        if (words.length === 0 || words.length > 4) return 0;
+        let score = 0;
+        for (const w of words) {
+            if (!/^[A-Za-z''.\-]+$/.test(w)) return 0;
+            if (NAME_NOISE_WORD_RE.test(w)) return 0;
+            if (/^[A-Z][a-z''.\-]+$/.test(w)) score += 3;
+            else if (/^[A-Z]{2,}$/.test(w)) score -= 1;
+            else score += 1;
+        }
+        return score;
+    }
+
+    // Trim a labeled-name value: cut label words glued onto the surname
+    // ("Scott GuthriePHONE" → "Scott Guthrie") and drop noise label words.
+    function cleanLabeledName(value) {
+        const out = [];
+        for (const w of value.split(/\s+/).filter(Boolean)) {
+            if (NAME_NOISE_WORD_RE.test(w)) continue;
+            const m = w.match(/^(.+?[a-z])([A-Z]{3,})$/);
+            out.push(m ? m[1] : w);
+        }
+        // Names are restricted to a maximum of two words.
+        return capCardholderName(out.join(' ').trim());
+    }
+
+    // Extract expiry / CVV / cardholder name from the text surrounding an
+    // already-located PAN (the PAN itself must be spliced out of `context`).
+    function extractFields(context) {
+        let remaining = context;
+
+        // 2. Extract Expiry — labeled first (EXP DATE: 09/27, EXP: 09|27, EXP: 0927, VALID THRU 09/27), then generic
+        let expiryMonth = '';
+        let expiryYear = '';
+
+        const labeledExpiry = remaining.match(/(?:exp(?:iry)?\s*date|exp(?:iry|ires)?|valid\s*(?:thru|until))\s*[:=\-]?\s*(\d{1,2})\s*[\/\-|]\s*(\d{2,4})(?!\d)/i)
+            || remaining.match(/(?:exp(?:iry)?\s*date|exp(?:iry|ires)?|valid\s*(?:thru|until))\s*[:=\-]?\s*(\d{2})(\d{2})\b/i);
+        if (labeledExpiry) {
+            const lm = parseInt(labeledExpiry[1], 10);
+            if (lm >= 1 && lm <= 12) {
+                expiryMonth = String(lm).padStart(2, '0');
+                expiryYear = labeledExpiry[2].slice(-2);
+                remaining = remaining.replace(labeledExpiry[0], ' ');
+            }
+        }
+        if (!expiryMonth) {
+            // Match slash/dash/pipe format: MM/YY, MM/YYYY, MM-YY, MM-YYYY, MM|YY
+            const slashExpiry = remaining.match(/(?:^|[^\d])(0[1-9]|1[0-2])[\/\-\|](20\d{2}|\d{2})(?:[^\d]|$)/);
+            if (slashExpiry) {
+                expiryMonth = slashExpiry[1].padStart(2, '0');
+                expiryYear = slashExpiry[2].slice(-2);
+                remaining = remaining.replace(slashExpiry[0], ' ');
+            } else {
+                // Look for 4-digit or 2-digit year (e.g. 2024..2049 or 24..49)
+                const yearMatch = remaining.match(/(?:^|[^\d])(20[2-4]\d|[2-4]\d)(?:[^\d]|$)/);
+                if (yearMatch) {
+                    expiryYear = yearMatch[1].slice(-2);
+                    remaining = remaining.replace(yearMatch[0], ' ');
+                }
+                // Look for month 01-12 or 1-12
+                const monthMatch = remaining.match(/(?:^|[^\d])(0[1-9]|1[0-2]|[1-9])(?:[^\d]|$)/);
+                if (monthMatch) {
+                    expiryMonth = monthMatch[1].padStart(2, '0');
+                    remaining = remaining.replace(monthMatch[0], ' ');
+                }
+            }
+        }
+
+        // 3. Extract CVV — labeled first (CVV: 508 / CSC=429), then positional (3 or 4 digits)
+        let cvv = '';
+        const labeledCvv = remaining.match(/\b(?:cvv|cvc|csc|cvn|security\s*code|verification\s*code)\s*[:=\-]?\s*(\d{3,4})\b/i);
+        if (labeledCvv) {
+            cvv = labeledCvv[1];
+            remaining = remaining.replace(labeledCvv[0], ' ');
+        } else {
+            const cvvMatch = remaining.match(/(?:^|[^\d])(\d{3,4})(?:[^\d]|$)/);
+            if (cvvMatch) {
+                cvv = cvvMatch[1];
+                remaining = remaining.replace(cvvMatch[0], ' ');
+            }
+        }
+
+        // 3. Extract Cardholder Name — labeled value first (FULL NAME: Scott Guthrie),
+        //    then the best person-like pipe/semicolon segment (|Ojas Khosla|), then short residue.
+        let cardholderName = '';
+
+        const labeledName = remaining.match(/(?:full\s*name|card\s*holder(?:\s*name)?|cardholder(?:\s*name)?|holder|name)\s*[:=]\s*([A-Za-z][A-Za-z''.\-]*(?:\s+[A-Z][a-z''.\-]+){0,3})/i);
+        if (labeledName) {
+            cardholderName = cleanLabeledName(labeledName[1]);
+        }
+
+        if (!cardholderName) {
+            let bestName = '';
+            let bestScore = 0;
+            for (const seg of remaining.split(/[|;]+/)) {
+                const segTrim = seg.trim();
+                if (!segTrim) continue;
+                const labelMatch = segTrim.match(/^([a-z][a-z\s]*?)\s*:\s*(.*)$/i);
+                let candidate = segTrim;
+                if (labelMatch) {
+                    if (/^(name|cardholder|card\s*holder|holder|full\s*name)$/i.test(labelMatch[1].trim()) && labelMatch[2].trim()) {
+                        candidate = labelMatch[2].trim();
+                    } else {
+                        continue; // labeled noise segment (Order/BIN/Bank/Brand/Zip/...)
+                    }
+                }
+                const cleaned = candidate
+                    .replace(/[,\/\\()\[\]\t:]/g, ' ')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+                const score = personNameScore(cleaned);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestName = cleaned;
+                }
+            }
+            if (bestScore >= 5) cardholderName = bestName;
+        }
+
+        if (!cardholderName) {
+            // Residue fallback: keep only short (≤4 word) alphabetic leftovers
+            const nameParts = [];
+            for (const seg of remaining.split(/[|;]+/)) {
+                const segTrim = seg.trim();
+                if (!segTrim) continue;
+                const labelMatch = segTrim.match(/^([a-z][a-z\s]*?)\s*:\s*(.*)$/i);
+                if (labelMatch) {
+                    const label = labelMatch[1].trim().toLowerCase();
+                    if (/^(name|cardholder|card\s*holder|holder)$/.test(label) && labelMatch[2].trim()) {
+                        nameParts.push(labelMatch[2].trim());
+                    }
+                    continue;
+                }
+                nameParts.push(segTrim);
+            }
+            const cleaned = nameParts
+                .join(' ')
+                .replace(/[,\/\\()\[\]\t:]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            if (/[a-zA-Z]{2,}/.test(cleaned)) {
+                const words = cleaned
+                    .split(/\s+/)
+                    .filter(w => !/^(cvv|cvc|csc|cvn|ccnum|exp|expiry|expires|date|card|num|number|pan|visa|mastercard|amex|order|bin|bank|brand|country|address|zip|postal|phone|email)$/i.test(w) && /[a-zA-Z]/.test(w));
+                if (words.length > 0 && words.length <= 4) {
+                    cardholderName = words.join(' ');
+                }
+            }
+        }
+
+        return { expiryMonth, expiryYear, cvv, cardholderName };
+    }
+
+    function finalizeCard(pan, f) {
+        // Cardholder names are restricted to a maximum of two words.
+        let cardholderName = capCardholderName(f.cardholderName);
+        if (!cardholderName || cardholderName === 'Valued Customer' || cardholderName === 'Unknown') {
+            cardholderName = generateRandomName();
+        }
+        return {
+            cardholder_name: cardholderName,
+            card_number: pan,
+            expiry_month: f.expiryMonth || '12',
+            expiry_year: f.expiryYear || '27',
+            cvv: f.cvv || ''
+        };
+    }
+
+    // Extract every card on a single line. A line can hold multiple cards
+    // (e.g. "CCNUM: 4639…CVV: 784EXP DATE: 05/28…CCNUM: 4639…CVV: 849…"), so each
+    // PAN reads its expiry/CVV/name from the text after it, up to the next PAN.
+    function extractCardsFromLine(raw) {
+        const candidates = findPanCandidates(raw);
+        const cards = [];
+        for (let k = 0; k < candidates.length; k++) {
+            const { pan, start, end } = candidates[k];
+            let fields;
+            if (candidates.length === 1) {
+                // Prefer the text after the PAN (dump lines put dates, phones
+                // and order numbers before it, which pollute the CVV/expiry
+                // picks), then fall back to the whole line with the PAN
+                // spliced out for anything still missing.
+                const after = raw.slice(end);
+                fields = extractFields(after);
+                if (!fields.expiryMonth || !fields.cvv || !fields.cardholderName) {
+                    const whole = extractFields(raw.slice(0, start) + ' ' + raw.slice(end));
+                    fields = {
+                        expiryMonth: fields.expiryMonth || whole.expiryMonth,
+                        expiryYear: fields.expiryYear || whole.expiryYear,
+                        cvv: fields.cvv || whole.cvv,
+                        cardholderName: fields.cardholderName || whole.cardholderName
+                    };
+                }
+            } else {
+                const after = raw.slice(end, k + 1 < candidates.length ? candidates[k + 1].start : raw.length);
+                fields = extractFields(after);
+                if (!fields.expiryMonth && !fields.cvv) {
+                    // Nothing after the PAN — try the text between the previous PAN and this one
+                    const before = raw.slice(k > 0 ? candidates[k - 1].end : 0, start);
+                    const fb = extractFields(before);
+                    fields = {
+                        expiryMonth: fields.expiryMonth || fb.expiryMonth,
+                        expiryYear: fields.expiryYear || fb.expiryYear,
+                        cvv: fields.cvv || fb.cvv,
+                        cardholderName: fields.cardholderName || fb.cardholderName
+                    };
+                }
+            }
+            cards.push(finalizeCard(pan, fields));
+        }
+        return cards;
+    }
+
+    // Robust extractor: parses card credentials from arbitrary text
+    // (pipe, comma, space, colon, slash, tab, labeled dumps, digit runs
+    // glued to order IDs, multiple cards per line, etc.).
     function extractCardFromLine(line) {
         if (!line || typeof line !== 'string') return null;
         const raw = line.trim();
         if (!raw || raw.startsWith('#')) return null;
-
-        // 1. Extract PAN (13 to 19 digits, optionally spaced or hyphenated)
-        const panMatch = raw.match(/(?:^|[^\d])(\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{1,7}|\d{13,19})(?:[^\d]|$)/);
-        if (!panMatch) return null;
-
-        const cardNumber = panMatch[1].replace(/[\s-]/g, '');
-        if (cardNumber.length < 13 || cardNumber.length > 19) return null;
-
-        let remaining = raw.replace(panMatch[1], ' ');
-
-        // 2. Extract Expiry Date
-        let expiryMonth = '';
-        let expiryYear = '';
-
-        // Match slash or dash format: MM/YY, MM/YYYY, MM-YY, MM-YYYY
-        const slashExpiry = remaining.match(/(?:^|[^\d])(0[1-9]|1[0-2])[\/\-](20\d{2}|\d{2})(?:[^\d]|$)/);
-        if (slashExpiry) {
-            expiryMonth = slashExpiry[1].padStart(2, '0');
-            expiryYear = slashExpiry[2].slice(-2);
-            remaining = remaining.replace(slashExpiry[0], ' ');
-        } else {
-            // Look for 4-digit or 2-digit year (e.g. 2024..2039 or 24..39)
-            const yearMatch = remaining.match(/(?:^|[^\d])(20[2-3]\d|[2-3]\d)(?:[^\d]|$)/);
-            if (yearMatch) {
-                expiryYear = yearMatch[1].slice(-2);
-                remaining = remaining.replace(yearMatch[0], ' ');
-            }
-            // Look for month 01-12 or 1-12
-            const monthMatch = remaining.match(/(?:^|[^\d])(0[1-9]|1[0-2]|[1-9])(?:[^\d]|$)/);
-            if (monthMatch) {
-                expiryMonth = monthMatch[1].padStart(2, '0');
-                remaining = remaining.replace(monthMatch[0], ' ');
-            }
-        }
-
-        // 3. Extract CVV (3 or 4 digits)
-        let cvv = '';
-        const cvvMatch = remaining.match(/(?:^|[^\d])(\d{3,4})(?:[^\d]|$)/);
-        if (cvvMatch) {
-            cvv = cvvMatch[1];
-            remaining = remaining.replace(cvvMatch[0], ' ');
-        }
-
-        // 4. Extract Cardholder Name from leftover words
-        let cardholderName = '';
-        const cleaned = remaining
-            .replace(/[|;:,\/\\()\[\]]/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-
-        if (/[a-zA-Z]{2,}/.test(cleaned)) {
-            const words = cleaned
-                .split(/\s+/)
-                .filter(w => !/^(cvv|cvc|csc|exp|expiry|date|card|visa|mastercard|amex)$/i.test(w) && /[a-zA-Z]/.test(w));
-            if (words.length > 0) {
-                cardholderName = words.join(' ');
-            }
-        }
-
-        if (!cardholderName) {
-            cardholderName = 'Valued Customer';
-        }
-
-        return {
-            cardholder_name: cardholderName,
-            card_number: cardNumber,
-            expiry_month: expiryMonth || '12',
-            expiry_year: expiryYear || '27',
-            cvv: cvv || ''
-        };
+        const cards = extractCardsFromLine(raw);
+        return cards.length > 0 ? cards[0] : null;
     }
 
     function extractCardsFromText(text) {
         if (!text || typeof text !== 'string') return [];
-        const lines = text.split('\n');
         const cards = [];
-        for (const line of lines) {
-            const card = extractCardFromLine(line);
-            if (card) cards.push(card);
+        const seen = new Set();
+        for (const line of text.split('\n')) {
+            const raw = line.trim();
+            if (!raw || raw.startsWith('#')) continue;
+            for (const card of extractCardsFromLine(raw)) {
+                const key = `${card.card_number}|${card.expiry_month}|${card.expiry_year}|${card.cvv}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                cards.push(card);
+            }
         }
         return cards;
     }
@@ -112,6 +400,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Expose helpers globally
+    window.FIRST_NAMES = FIRST_NAMES;
+    window.LAST_NAMES = LAST_NAMES;
+    window.generateRandomName = generateRandomName;
+    window.formatCardToPipe = formatCardToPipe;
+    window.capCardholderName = capCardholderName;
     window.extractCardFromLine = extractCardFromLine;
     window.extractCardsFromText = extractCardsFromText;
     window.extractPlatesFromText = extractPlatesFromText;
@@ -265,8 +558,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         }
                     }
                 }
-                if (msg.type === 'status' && msg.process === 'rego_finder') {
-                    if (typeof pollRego === 'function') pollRego();
+                if (msg.type === 'status') {
+                    if (msg.process === 'rego_finder' && typeof pollRego === 'function') pollRego();
+                    if (msg.process === 'checkout' && typeof pollCheckout === 'function') pollCheckout();
                 }
                 if (msg.type === 'payment_flow' && msg.status) {
                     renderPaymentFlowStatus(msg.status);
@@ -318,9 +612,11 @@ document.addEventListener('DOMContentLoaded', () => {
     function navigateTo(target) {
         haptic();
 
-        // Update dock
+        // Update dock — the consolidated Payments button covers the whole
+        // Batch / Checkout / Pay Advantage tab group.
         dockBtns.forEach(b => b.classList.remove('active'));
-        const activeBtn = document.querySelector(`.dock-btn[data-target="${target}"]`);
+        const dockTarget = (target === 'mod-checkout' || target === 'mod-top-checkouts' || target === 'mod-binkheck') ? 'mod-batch' : target;
+        const activeBtn = document.querySelector(`.dock-btn[data-target="${dockTarget}"]`);
         if (activeBtn) activeBtn.classList.add('active');
 
         // Manage syslogs live terminal polling
@@ -354,10 +650,21 @@ document.addEventListener('DOMContentLoaded', () => {
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
+        // Payments tab group (Batch / Checkout / Pay Advantage) — keep the
+        // shared tab strips in the three module headers in sync.
+        document.querySelectorAll('.cardops-tab').forEach(btn => {
+            const isActive = btn.dataset.coopTab === target;
+            btn.classList.toggle('active', isActive);
+            btn.style.background = isActive ? 'rgba(255,255,255,0.06)' : 'transparent';
+            btn.style.borderColor = isActive ? 'var(--glass-border)' : 'transparent';
+            btn.style.color = isActive ? 'var(--text-primary)' : 'var(--text-muted)';
+        });
+
         // Load data only for the visible module (avoid polling everything from the hub).
         if (target === 'mod-checkout') {
             pollCheckout();
             refreshCheckoutCardQueue();
+            if (typeof loadCheckoutPlatesQueue === 'function') loadCheckoutPlatesQueue();
             fetchVault();
             fetchPpsrQueue();
         }
@@ -365,8 +672,13 @@ document.addEventListener('DOMContentLoaded', () => {
             pollRego();
             if (typeof fetchRegoLogs === 'function') fetchRegoLogs();
         }
+        if (target === 'mod-bikefacts') {
+            pollBikefacts();
+            loadBikefactsCardQueue();
+        }
         if (target === 'mod-bpoint') {
             pollBpoint();
+            loadBpointAiConfig();
         }
         if (target === 'mod-batch') {
             fetchCards();
@@ -377,14 +689,12 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (target === 'mod-top-checkouts') {
             if (typeof parseDirectCardsQueue === 'function') parseDirectCardsQueue();
+            if (typeof startPayadvBatchPolling === 'function') startPayadvBatchPolling();
+        } else if (typeof stopPayadvBatchPolling === 'function') {
+            stopPayadvBatchPolling();
         }
-        // Full payment flow module
-        if (target === 'mod-flow') {
-            pollPaymentFlow();
-            if (!flowPoll) flowPoll = setInterval(pollPaymentFlow, 2500);
-        } else if (flowPoll) {
-            clearInterval(flowPoll);
-            flowPoll = null;
+        if (target === 'mod-binkheck') {
+            if (typeof initBinCheckModuleOnce === 'function') initBinCheckModuleOnce();
         }
         // Lazy-load Chart.js + dork library only when AutoDork opens
         if (target === 'mod-dork') {
@@ -415,6 +725,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // Back buttons
     backBtns.forEach(btn => {
         btn.addEventListener('click', () => navigateTo('home'));
+    });
+
+    // Payments tab group — tab buttons switch between the grouped modules
+    document.querySelectorAll('.cardops-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+            haptic();
+            navigateTo(btn.dataset.coopTab);
+        });
     });
 
     // ── Field Error Helpers ──
@@ -451,13 +769,13 @@ document.addEventListener('DOMContentLoaded', () => {
             cardsList.innerHTML = '';
             cards.forEach((card, i) => {
                 const li = document.createElement('li');
-                const l4 = card.card_last4 || String(card.number || '').replace(/\D/g, '').slice(-4);
-                const masked = l4 ? ('•••• ' + l4) : '••••';
-                li.innerHTML = `<span class="card-num">${masked}</span><span class="card-exp">${card.expiry_month}/${card.expiry_year}</span><span class="card-tag">#${i+1}</span>`;
+                const fullNum = card.card_number || card.number || '';
+                const display = fullNum || '—';
+                li.innerHTML = `<span class="card-num" style="font-family:monospace;font-size:0.78rem;letter-spacing:0.3px;">${display}</span><span class="card-exp">${card.expiry_month}/${card.expiry_year}</span>${card.cvv ? `<span class="card-tag" style="color:var(--text-muted);font-size:0.7rem;">${card.cvv}</span>` : ''}<span class="card-tag">#${i+1}</span>`;
                 li.addEventListener('click', () => {
                     haptic();
-                    // API returns masked last4 only — full PAN/CSC never leave the server in list responses.
-                    showToast(`Card #${i+1}: ${masked} (full number not available from API)`, '💳', 2500);
+                    navigator.clipboard.writeText(`${fullNum}|${card.expiry_month}|${card.expiry_year}|${card.cvv||''}`).catch(() => {});
+                    showToast(`Card #${i+1}: ${display} copied`, '💳', 2500);
                 });
                 cardsList.appendChild(li);
             });
@@ -491,6 +809,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const plateHistoryTableBody = document.getElementById('plate-history-table-body');
     const checkoutHistoryTableBody = document.getElementById('checkout-history-table-body');
     const bpointHistoryTableBody = document.getElementById('bpoint-history-table-body');
+    const payadvHistoryTableBody = document.getElementById('payadv-history-table-body');
     const dbHistoryTitle = document.getElementById('db-history-title');
     const dbHistoryDesc = document.getElementById('db-history-desc');
     let currentDbTab = 'vin';
@@ -517,6 +836,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if (dbHistoryDesc) dbHistoryDesc.textContent = 'Historical BPoint checkout results and card outcomes.';
             if (btnClearHistory) btnClearHistory.style.display = 'none';
             await fetchBpointHistory(liveOnly);
+        } else if (currentDbTab === 'payadv') {
+            if (dbHistoryTitle) dbHistoryTitle.innerHTML = '<span class="icon">🎯</span> PAYADV Logs';
+            if (dbHistoryDesc) dbHistoryDesc.textContent = 'Historical Pay Advantage card checks — live cards routed to the live list, dead cards to the dead list.';
+            if (btnClearHistory) btnClearHistory.style.display = 'none';
+            await fetchPayadvHistory(liveOnly);
         }
     }
 
@@ -529,7 +853,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (liveOnly) {
                 results = results.filter(row => row.success);
             }
-            if (results.length === 0) { historyTableBody.innerHTML = '<tr><td colspan="7" class="table-empty">No searches recorded yet.</td></tr>'; return; }
+            if (results.length === 0) { historyTableBody.innerHTML = '<tr><td colspan="10" class="table-empty">No searches recorded yet.</td></tr>'; return; }
             historyTableBody.innerHTML = '';
             [...results].reverse().forEach(row => {
                 const tr = document.createElement('tr');
@@ -541,6 +865,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const cardDisplay = histPan
                     ? `${histPan}${row.expiry ? ' | ' + row.expiry : ''}`
                     : (histLast4 ? `****${histLast4}${row.expiry ? ' | ' + row.expiry : ''}` : '—');
+                const cvvDisplay = row.card_cvv ? `<span class="code" style="font-size:0.8rem;letter-spacing:1px;">${escAttr(row.card_cvv)}</span>` : '—';
                 const interests = Array.isArray(row.interests) && row.interests.length > 0 ? `<strong>${row.interests.length}</strong> (${row.interests.join(', ')})` : 'None';
                 const flags = [];
                 if (row.stolen === true) flags.push('<span class="text-rose">Stolen</span>');
@@ -548,12 +873,39 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (row.written_off === true) flags.push('<span class="text-rose">W/O</span>');
                 if (row.written_off === false) flags.push('<span class="text-emerald">OK</span>');
                 const screenshotLink = row.screenshot ? `<a href="/screenshots/${row.screenshot}" target="_blank" style="text-decoration:none;font-size:1.1rem;display:inline-block;padding:0 5px;" title="View Screenshot">📸</a>` : '—';
-                tr.innerHTML = `<td class="code">${row.vin}</td><td><span class="${badgeClass}">${badgeText}</span></td><td class="code" style="font-size:0.75rem;">${cardDisplay}</td><td>${interests}</td><td>${flags.join(', ') || '—'}</td><td class="text-secondary" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${row.error||''}">${row.error||'—'}</td><td style="text-align:center;">${screenshotLink}</td>`;
+                
+                let timeStr = '—';
+                const rawTs = row.timestamp ?? row.date ?? row.created_at ?? row.time ?? row.transaction_date;
+                if (rawTs) {
+                    try {
+                        let d;
+                        if (typeof rawTs === 'number') {
+                            d = new Date(rawTs < 1e11 ? rawTs * 1000 : rawTs);
+                        } else {
+                            const num = Number(rawTs);
+                            if (!isNaN(num) && String(rawTs).trim().length >= 9) {
+                                d = new Date(num < 1e11 ? num * 1000 : num);
+                            } else {
+                                d = new Date(String(rawTs).replace(' ', 'T'));
+                            }
+                        }
+                        if (d && !isNaN(d.getTime())) {
+                            timeStr = d.toLocaleString();
+                        } else {
+                            timeStr = String(rawTs);
+                        }
+                    } catch (_) {
+                        timeStr = String(rawTs);
+                    }
+                }
+
+                const recheckBtn = buildVinRecheckButton(row);
+tr.innerHTML = `<td class="code">${row.vin}</td><td><span class="${badgeClass}">${badgeText}</span></td><td class="text-muted" style="font-size:0.8rem;white-space:nowrap;"><span style="color:var(--text-primary);font-weight:500;">${timeStr}</span></td><td class="code" style="font-size:0.75rem;">${cardDisplay}</td><td style="text-align:center;white-space:nowrap;">${cvvDisplay}</td><td>${interests}</td><td>${flags.join(', ') || '—'}</td><td class="text-secondary" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${row.error||''}">${row.error||'—'}</td><td style="text-align:center;">${screenshotLink}</td><td style="text-align:center;white-space:nowrap;">${recheckBtn || '—'}</td>`;
                 historyTableBody.appendChild(tr);
             });
         } catch (e) {
             console.error(e);
-            historyTableBody.innerHTML = '<tr><td colspan="7" class="table-empty text-rose">Error loading history.</td></tr>';
+            historyTableBody.innerHTML = '<tr><td colspan="9" class="table-empty text-rose">Error loading history.</td></tr>';
         }
     }
 
@@ -618,7 +970,23 @@ document.addEventListener('DOMContentLoaded', () => {
         return !!(r?.plate && num && !num.startsWith('****') && num.replace(/\s/g, '').length >= 13);
     }
 
-    function buildCheckoutRetestButton(r) {
+    function buildVinRecheckButton(row) {
+    if (!row.vin) return '';
+    const full = hasFullCardDetails(row);
+    const title = full
+        ? 'Recheck this VIN/card combination'
+        : 'Recheck this VIN (uses loaded card queue if no card stored)';
+    return `<button type="button" class="btn-vin-recheck"
+        data-vin="${escAttr(row.vin)}"
+        data-card="${full ? escAttr(row.card_number) : ''}"
+        data-expiry="${full ? escAttr(row.expiry || row.card_expiry || '') : ''}"
+        data-cvv="${full ? escAttr(row.card_cvv || '') : ''}"
+        data-name="${full ? escAttr(row.cardholder_name || '') : ''}"
+        style="background:rgba(46,204,113,0.12); border:1px solid rgba(46,204,113,0.25); border-radius:6px; padding:4px 10px; font-size:0.75rem; cursor:pointer; color:var(--emerald); transition:all 0.2s;"
+        title="${title}">🔄 Recheck</button>`;
+}
+
+function buildCheckoutRetestButton(r) {
         if (!r?.plate) return '';
         const full = hasFullCardDetails(r);
         const title = full
@@ -728,22 +1096,23 @@ document.addEventListener('DOMContentLoaded', () => {
             if (liveOnly) {
                 results = results.filter(row => row.status === 'SUCCESS');
             }
-            if (results.length === 0) { checkoutHistoryTableBody.innerHTML = '<tr><td colspan="7" class="table-empty">No checkout records yet.</td></tr>'; return; }
+            if (results.length === 0) { checkoutHistoryTableBody.innerHTML = '<tr><td colspan="8" class="table-empty">No checkout records yet.</td></tr>'; return; }
             checkoutHistoryTableBody.innerHTML = '';
             [...results].reverse().forEach(row => {
                 const tr = document.createElement('tr');
                 const badge = row.status === 'SUCCESS' ? '<span class="badge badge-live">SUCCESS</span>' : `<span class="badge badge-error">${row.status}</span>`;
                 const timeStr = row.transaction_date_formatted || (row.transaction_date ? new Date(row.transaction_date).toLocaleString() : (row.timestamp ? new Date(row.timestamp).toLocaleString() : '—'));
                 const cardAndBinHtml = renderCardAndBinHtml(row);
+                const cvvDisplay = row.card_cvv ? `<span class="code" style="font-size:0.8rem;letter-spacing:1px;">${escAttr(row.card_cvv)}</span>` : '—';
                 const screenshotLink = row.screenshot ? `<a href="/screenshots/wa_checkout/${row.screenshot}" target="_blank" style="text-decoration:none;font-size:1.1rem;display:inline-block;padding:0 5px;" title="View Screenshot">📸</a>` : '—';
                 const retestBtn = buildCheckoutRetestButton(row);
-                tr.innerHTML = `<td class="code">${row.plate || '—'}</td><td>${badge}</td><td class="text-muted" style="font-size:0.8rem;white-space:nowrap;"><span style="color:var(--text-primary);font-weight:500;">${timeStr}</span></td><td>${cardAndBinHtml}</td><td class="text-secondary" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(row.outcome_reason||'')}">${row.outcome_reason||'—'}</td><td style="text-align:center;">${screenshotLink}</td><td style="white-space:nowrap; text-align:center;">${retestBtn || '—'}</td>`;
+                tr.innerHTML = `<td class="code">${row.plate || '—'}</td><td>${badge}</td><td class="text-muted" style="font-size:0.8rem;white-space:nowrap;"><span style="color:var(--text-primary);font-weight:500;">${timeStr}</span></td><td>${cardAndBinHtml}</td><td style="text-align:center;white-space:nowrap;">${cvvDisplay}</td><td class="text-secondary" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(row.outcome_reason||'')}">${row.outcome_reason||'—'}</td><td style="text-align:center;">${screenshotLink}</td><td style="white-space:nowrap; text-align:center;">${retestBtn || '—'}</td>`;
                 checkoutHistoryTableBody.appendChild(tr);
             });
             bindCheckoutRetestButtons(checkoutHistoryTableBody);
         } catch (e) {
             console.error(e);
-            checkoutHistoryTableBody.innerHTML = '<tr><td colspan="7" class="table-empty text-rose">Error loading history.</td></tr>';
+            checkoutHistoryTableBody.innerHTML = '<tr><td colspan="8" class="table-empty text-rose">Error loading history.</td></tr>';
         }
     }
 
@@ -778,6 +1147,46 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (e) {
             console.error(e);
             bpointHistoryTableBody.innerHTML = '<tr><td colspan="7" class="table-empty text-rose">Error loading BPoint history.</td></tr>';
+        }
+    }
+
+    async function fetchPayadvHistory(liveOnly) {
+        if (!payadvHistoryTableBody) return;
+        try {
+            const res = await fetch('/api/payadvantage/results');
+            if (!res.ok) throw new Error('Failed');
+            let results = await res.json();
+            if (liveOnly) {
+                results = results.filter(row => row.outcome === 'APPROVED');
+            }
+            if (results.length === 0) { payadvHistoryTableBody.innerHTML = '<tr><td colspan="7" class="table-empty">No PAYADV records yet.</td></tr>'; return; }
+            payadvHistoryTableBody.innerHTML = '';
+            [...results].reverse().forEach(r => {
+                const tr = document.createElement('tr');
+                const outcome = r.outcome || '—';
+                const badge = outcome === 'APPROVED' ? '<span class="badge badge-live">APPROVED</span>' :
+                    outcome === 'DECLINED' ? '<span class="badge badge-dead">DECLINED</span>' :
+                    outcome === 'INVALID_CARD' ? '<span class="badge badge-error">INVALID_CARD</span>' :
+                    outcome === 'UNDETERMINED' ? '<span class="badge badge-running">UNDETERMINED</span>' :
+                    outcome === 'ERROR' ? '<span class="badge badge-error">ERROR</span>' :
+                    `<span class="badge badge-running">${outcome}</span>`;
+                const timeStr = r.transaction_date_formatted || (r.transaction_date ? new Date(r.transaction_date).toLocaleString() : (r.timestamp ? new Date(r.timestamp).toLocaleString() : '—'));
+                const cardAndBinHtml = renderCardAndBinHtml(r);
+                const mode = r.check_mode === 'verify' ? 'verify ($0)' : `charge ($${Number(r.amount ?? 0).toFixed(2)})`;
+                const details = r.details || r.error || '—';
+                const pa = r.pa || {};
+                const paBits = [
+                    pa.authorization_code ? `auth ${pa.authorization_code}` : null,
+                    pa.payment_code ? `pay ${pa.payment_code}` : null,
+                    pa.fail_code ? `fail ${pa.fail_code}` : null,
+                    pa.cvn_check ? `cvn ${pa.cvn_check}` : null,
+                ].filter(Boolean).join(' · ') || '—';
+                tr.innerHTML = `<td>${badge}</td><td class="text-muted" style="font-size:0.8rem;white-space:nowrap;"><span style="color:var(--text-primary);font-weight:500;">${timeStr}</span></td><td>${cardAndBinHtml}</td><td class="code" style="font-size:0.78rem;">${mode}</td><td class="text-secondary" style="font-size:0.78rem;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${details}">${details}</td><td class="code" style="font-size:0.7rem;color:var(--text-muted);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${paBits}">${paBits}</td><td class="text-muted" style="font-size:0.78rem;">${r.duration || '—'}</td>`;
+                payadvHistoryTableBody.appendChild(tr);
+            });
+        } catch (e) {
+            console.error(e);
+            payadvHistoryTableBody.innerHTML = '<tr><td colspan="7" class="table-empty text-rose">Error loading PAYADV history.</td></tr>';
         }
     }
 
@@ -958,10 +1367,8 @@ document.addEventListener('DOMContentLoaded', () => {
         queue.forEach((item, i) => {
             const tr = document.createElement('tr');
             tr.id = `queue-row-${i}`;
-            const maskedNum = item.card_number && item.card_number.length >= 4
-                ? `•••• ${item.card_number.slice(-4)}`
-                : item.card_number;
-            tr.innerHTML = `<td class="code" style="font-size:0.75rem;">${maskedNum} | ${item.expiry_month}/${item.expiry_year}</td><td class="code" id="queue-vin-${i}">${item.vin || '<em class="text-muted">Auto</em>'}</td><td id="queue-status-${i}"><span class="badge">PENDING</span></td><td id="queue-details-${i}" class="text-muted">Queued</td><td id="queue-screenshot-${i}" style="text-align:center;">—</td>`;
+            const fullNum = item.card_number || '';
+            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${fullNum} | ${item.expiry_month}/${item.expiry_year}</td><td class="code" id="queue-vin-${i}">${item.vin || '<em class="text-muted">Auto</em>'}</td><td id="queue-status-${i}"><span class="badge">PENDING</span></td><td id="queue-details-${i}" class="text-muted">Queued</td><td id="queue-screenshot-${i}" style="text-align:center;">—</td>`;
             batchQueueBody.appendChild(tr);
         });
 
@@ -1202,15 +1609,20 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (inputBatchCards) {
-        inputBatchCards.addEventListener('paste', () => {
-            setTimeout(() => {
-                const cards = extractCardsFromText(inputBatchCards.value);
-                if (cards.length > 0) {
-                    inputBatchCards.value = cards.map(c => `${c.card_number}|${c.expiry_month}/${c.expiry_year}|${c.cvv} ${c.cardholder_name}`).join('\n');
-                    showToast(`Extracted ${cards.length} batch card(s)`, '💳', 2000);
-                    clearFieldError('batch-cards');
-                }
-            }, 0);
+        inputBatchCards.addEventListener('paste', (e) => {
+            const pasted = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+            if (!pasted.trim()) return;
+            // Already cc|mm|yy|cvv (or name|cc|mm|yy|cvv) pipe format — paste untouched, no double-processing
+            const pastedLines = pasted.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            const alreadyPiped = pastedLines.length > 0 && pastedLines.every(l => /^(?:[A-Za-z][^|]*)?\|?\d{13,19}\|\d{1,2}\|\d{2,4}\|\d{3,4}$/.test(l));
+            const cards = alreadyPiped ? [] : extractCardsFromText(pasted);
+            if (cards.length > 0) {
+                e.preventDefault();
+                const piped = cards.map(c => `${c.card_number}|${c.expiry_month}|${c.expiry_year}|${c.cvv}`).join('\n');
+                applyPastedCards(inputBatchCards, piped);
+                showToast(`Formatted ${cards.length} card(s) to cc|mm|yy|cvv`, '💳', 2000);
+                clearFieldError('batch-cards');
+            }
         });
     }
 
@@ -1943,9 +2355,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const checkoutTermInput = document.getElementById('checkout-term-input');
     const checkoutResultsBody = document.getElementById('checkout-results-body');
     const checkoutLogsBody = document.getElementById('checkout-logs-body');
-    const checkoutInterventionBox = document.getElementById('checkout-intervention-box');
-    const checkoutPendingPlate = document.getElementById('checkout-pending-plate');
-    const btnCheckoutSubmitCard = document.getElementById('btn-checkout-submit-card');
     let checkoutPoll = null;
 
     let lastCheckoutStatusKey = '';
@@ -1961,32 +2370,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (btnCheckoutStart) btnCheckoutStart.disabled = false;
                 if (btnCheckoutStop) btnCheckoutStop.disabled = true;
                 if (checkoutPoll) { clearInterval(checkoutPoll); checkoutPoll = null; }
-                // Auto-refresh the plates textarea from the live queue when idle
-                if (checkoutPlatesInput && d.remaining_plates != null) {
-                    // Only auto-fill if textarea is empty AND queue has plates
-                    // This prevents re-filling the same plates on every poll cycle
-                    if (!checkoutPlatesInput.value.trim() && d.remaining_plates > 0) {
-                        fetch('/api/checkout/queue').then(r => r.json()).then(q => {
-                            if (q.queue && q.queue.length && !checkoutPlatesInput.value.trim()) {
-                                checkoutPlatesInput.value = q.queue.join('\n');
-                            }
-                        }).catch(() => {});
-                    }
-                }
             }
 
             const statusKey = JSON.stringify({
                 r: !!d.is_running,
-                p: d.pending_payment?.plate || '',
                 n: d.remaining_plates,
                 logs: d.logs,
                 results: d.results,
             });
             if (statusKey === lastCheckoutStatusKey) return;
             lastCheckoutStatusKey = statusKey;
-
-            if (d.pending_payment?.plate) { checkoutInterventionBox?.classList.remove('hidden'); if (checkoutPendingPlate) checkoutPendingPlate.textContent = d.pending_payment.plate; }
-            else { checkoutInterventionBox?.classList.add('hidden'); }
 
             if (d.logs?.length > 0 && checkoutLogsBody) {
                 checkoutLogsBody.innerHTML = d.logs.map(line => {
@@ -2028,8 +2421,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     const statusLower = (r.status || '').toLowerCase();
                     const badge = statusLower === 'success' ? '<span class="badge badge-live">LIVE</span>' :
                         `<span class="badge badge-error">${r.status || 'DEAD'}</span>`;
-                    const last4 = r.card_last4 || (r.card_number && !String(r.card_number).startsWith('****') ? String(r.card_number).slice(-4) : (r.card_number ? String(r.card_number).replace(/\*/g, '') : ''));
-                    const cardDisplay = last4 ? `****${last4}` : '—';
+                    // Show full unredacted card details
+                    const fullPan = r.card_number || '';
+                    const cardDisplay = fullPan ? `${fullPan}` : '—';
+                    const expiryDisplay = r.card_expiry || '';
+                    const cvvDisplay = r.card_cvv || '';
                     const outcome = r.outcome_reason || '—';
                     const screenshotLink = r.screenshot ? `<a href="/screenshots/wa_checkout/${r.screenshot}" target="_blank" style="text-decoration:none;font-size:1.1rem;display:inline-block;padding:0 5px;" title="View Screenshot">📸</a>` : '—';
                     const fullCard = hasFullCardDetails(r);
@@ -2045,7 +2441,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         ${waBtn}
                         ${ppsrBtn}
                     </div>`;
-                    tr.innerHTML = `<td class="code">${r.plate || '—'}</td><td>${badge}</td><td class="code" style="font-size:0.75rem;">${cardDisplay}</td><td class="text-secondary" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; font-size:0.78rem;" title="${escAttr(outcome)}">${outcome}</td><td style="text-align:center;">${screenshotLink}</td><td style="white-space:nowrap;">${actions}</td>`;
+                    const cardCell = `<span style="font-family:monospace;font-size:0.72rem;letter-spacing:0.3px;">${cardDisplay}</span>${expiryDisplay ? `<br><span style="color:var(--text-muted);font-size:0.65rem;">${expiryDisplay}${cvvDisplay ? ' / ' + cvvDisplay : ''}</span>` : ''}`;
+                    tr.innerHTML = `<td class="code">${r.plate || '—'}</td><td>${badge}</td><td style="font-size:0.75rem;white-space:nowrap;">${cardCell}</td><td class="text-secondary" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; font-size:0.78rem;" title="${escAttr(outcome)}">${outcome}</td><td style="text-align:center;">${screenshotLink}</td><td style="white-space:nowrap;">${actions}</td>`;
                     checkoutResultsBody.appendChild(tr);
                 });
                 bindCheckoutRetestButtons(checkoutResultsBody);
@@ -2066,56 +2463,42 @@ document.addEventListener('DOMContentLoaded', () => {
             const term = parseInt(checkoutTermInput?.value, 10) || 12;
             const headless = document.getElementById('checkout-headless-toggle')?.checked ?? true;
 
-            // If no plates in the box, check if the live queue already has plates.
-            // Only call load-from-history if the queue is empty — avoids re-filling with same plates.
+            // Don't auto-run if no plates are specified; try pulling existing queue first
             if (!plates) {
-                try {
-                    // First check the existing queue
-                    const qRes = await fetch('/api/checkout/queue');
-                    const qData = await qRes.json();
-                    const existingQueue = qData.queue || [];
+                await loadCheckoutPlatesQueue();
+                plates = checkoutPlatesInput?.value.trim() || '';
+            }
+            if (!plates) {
+                showToast('Please enter plate(s) into the queue before starting', '⚠️', 2500);
+                return;
+            }
 
-                    if (existingQueue.length > 0) {
-                        // Queue already has plates — use them directly, don't re-load from history
-                        plates = existingQueue.join('\n');
-                        if (checkoutPlatesInput) checkoutPlatesInput.value = plates;
-                        showToast(`Using ${existingQueue.length} plates from queue`, '📋', 1500);
-                    } else {
-                        // Queue is empty — load from history
-                        showToast('Loading plates from history...', '📜', 1200);
-                        const loadRes = await fetch('/api/checkout/load-from-history', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({})
-                        });
-                        const loadData = await loadRes.json();
-                        if (loadData.queue && loadData.queue.length) {
-                            checkoutPlatesInput.value = loadData.queue.join('\n');
-                            plates = checkoutPlatesInput.value.trim();
-                            showToast(`Loaded ${loadData.loaded || loadData.queue.length} new plates`, '📜', 1500);
-                        } else {
-                            showToast('No new Found plates in history', '⚠️');
-                        }
-                    }
-                } catch (e) {
-                    console.error(e);
-                }
+            if (checkoutCardQueue.length === 0) {
+                await refreshCheckoutCardQueue();
+            }
+            if (checkoutCardQueue.length === 0) {
+                showToast('Please load cards into the Cards Queue before starting', '⚠️', 2500);
+                return;
             }
 
             try {
-                const res = await fetch('/api/checkout/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plates, term, headless }) });
+                const res = await fetch('/api/checkout/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ plates, term, headless })
+                });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok || (data && data.success === false)) {
-                    if (!checkoutPoll) checkoutPoll = setInterval(pollCheckout, 2500);
-                    pollCheckout();
-                    showToast((data && data.message) || 'Checkout already running', '⚠️');
+                    showToast((data && (data.error || data.message)) || 'Failed to start checkout', '⚠️', 3000);
                     return;
                 }
                 if (!checkoutPoll) checkoutPoll = setInterval(pollCheckout, 2500);
                 pollCheckout();
-                const msg = data.autoLoadedPlates ? 'Checkout started (auto-loaded plates)' : 'Checkout started';
-                showToast(msg, '🚀', 2500);
-            } catch (e) { console.error(e); }
+                showToast('Checkout started', '🚀', 2500);
+            } catch (e) {
+                console.error(e);
+                showToast('Error starting checkout', '❌');
+            }
         });
     }
 
@@ -2151,78 +2534,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Single Card Manual Intervention Fields & Auto-Extraction
-    const nameEl = document.getElementById('checkout-card-name');
-    const numEl = document.getElementById('checkout-card-num');
-    const mmEl = document.getElementById('checkout-card-mm');
-    const yyEl = document.getElementById('checkout-card-yy');
-    const cvvEl = document.getElementById('checkout-card-cvv');
-
-    function handleSingleCardPaste(e) {
-        const text = (e.clipboardData || window.clipboardData)?.getData('text') || '';
-        if (!text) return;
-        const card = extractCardFromLine(text);
-        if (card) {
-            e.preventDefault();
-            if (nameEl) nameEl.value = card.cardholder_name;
-            if (numEl) numEl.value = formatCardNumber(card.card_number);
-            if (mmEl) mmEl.value = card.expiry_month;
-            if (yyEl) yyEl.value = card.expiry_year;
-            if (cvvEl) cvvEl.value = card.cvv;
-            showToast('Card extracted & fields populated', '💳', 2000);
-            haptic();
-        }
-    }
-    [nameEl, numEl, mmEl, yyEl, cvvEl].forEach(input => {
-        if (input) input.addEventListener('paste', handleSingleCardPaste);
-    });
-
-    if (numEl) {
-        numEl.addEventListener('input', () => {
-            const raw = numEl.value.replace(/\D/g, '').slice(0, 19);
-            const formatted = formatCardNumber(raw);
-            if (numEl.value !== formatted && raw.length > 0) {
-                numEl.value = formatted;
-            }
-        });
-    }
-
-    if (btnCheckoutSubmitCard) {
-        btnCheckoutSubmitCard.addEventListener('click', async () => {
-            haptic();
-            const rawNum = numEl?.value || '';
-            const cardData = {
-                cardholder_name: nameEl?.value.trim() || 'Valued Customer',
-                card_number: rawNum.replace(/\D/g, ''),
-                expiry_month: mmEl?.value.trim() || '',
-                expiry_year: yyEl?.value.trim() || '',
-                cvv: cvvEl?.value.trim() || ''
-            };
-            try {
-                const res = await fetch('/api/checkout/provide-card', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(cardData)
-                });
-                if (res.ok) {
-                    if (nameEl) nameEl.value = '';
-                    if (numEl) numEl.value = '';
-                    if (mmEl) mmEl.value = '';
-                    if (yyEl) yyEl.value = '';
-                    if (cvvEl) cvvEl.value = '';
-                    checkoutInterventionBox?.classList.add('hidden');
-                    showToast('Card submitted', '💳', 2000);
-                    setTimeout(pollCheckout, 300);
-                } else {
-                    showToast('Failed to submit card', '❌');
-                }
-            } catch (e) {
-                console.error('Card submit error', e);
-                showToast('Error submitting card', '❌');
-            }
-        });
-    }
-
     // Load cards from textarea to queue
     const btnCheckoutLoadCards = document.getElementById('btn-checkout-load-cards');
     const checkoutCardsInput = document.getElementById('checkout-cards-input');
@@ -2230,15 +2541,51 @@ document.addEventListener('DOMContentLoaded', () => {
     let checkoutCardQueue = [];
 
     if (checkoutCardsInput) {
-        checkoutCardsInput.addEventListener('paste', () => {
-            setTimeout(() => {
-                const cards = extractCardsFromText(checkoutCardsInput.value);
+        function autoPipeCheckoutInput(sourceText) {
+            const textToParse = sourceText !== undefined ? sourceText : checkoutCardsInput.value;
+            if (!textToParse || !textToParse.trim()) return 0;
+            const cards = extractCardsFromText(textToParse);
+            if (cards.length > 0) {
+                checkoutCardsInput.value = cards.map(c => formatCardToPipe(c)).join('\n');
+                showToast(`Auto-piped ${cards.length} card(s) with random names`, '💳', 2500);
+                haptic();
+                return cards.length;
+            }
+            return 0;
+        }
+
+        checkoutCardsInput.addEventListener('paste', (e) => {
+            const pastedText = (e.clipboardData || window.clipboardData)?.getData('text');
+            if (pastedText) {
+                const cards = extractCardsFromText(pastedText);
                 if (cards.length > 0) {
-                    checkoutCardsInput.value = cards.map(c => `${c.cardholder_name}|${c.card_number}|${c.expiry_month}|${c.expiry_year}|${c.cvv}`).join('\n');
-                    showToast(`Extracted ${cards.length} card(s)`, '💳', 2000);
+                    e.preventDefault();
+                    const piped = cards.map(c => formatCardToPipe(c)).join('\n');
+                    applyPastedCards(checkoutCardsInput, piped);
+                    showToast(`Piped ${cards.length} card(s) with random names`, '💳', 2500);
+                    haptic();
+                    return;
                 }
-            }, 0);
+            }
+            setTimeout(() => {
+                autoPipeCheckoutInput();
+            }, 20);
         });
+
+        checkoutCardsInput.addEventListener('change', () => {
+            autoPipeCheckoutInput();
+        });
+
+        const btnCheckoutFormatCards = document.getElementById('btn-checkout-format-cards');
+        if (btnCheckoutFormatCards) {
+            btnCheckoutFormatCards.addEventListener('click', () => {
+                haptic();
+                const count = autoPipeCheckoutInput();
+                if (!count) {
+                    showToast('No cards detected in text', '⚠️', 2000);
+                }
+            });
+        }
     }
 
     if (btnCheckoutLoadCards && checkoutCardsInput && checkoutCardsQueueBody) {
@@ -2250,11 +2597,15 @@ document.addEventListener('DOMContentLoaded', () => {
             const cards = extractCardsFromText(text);
             if (cards.length === 0) { showToast('No valid cards found in lines', '⚠️'); return; }
 
+            // Ensure every card has a formatted name and piping
+            const pipedText = cards.map(c => formatCardToPipe(c)).join('\n');
+            checkoutCardsInput.value = pipedText;
+
             try {
                 await fetch('/api/checkout/load-cards', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cards }) });
                 checkoutCardQueue = cards;
                 renderCardQueue();
-                showToast(`Loaded ${cards.length} cards`, '💳', 2000);
+                showToast(`Loaded ${cards.length} cards with names`, '💳', 2000);
                 checkoutCardsInput.value = '';
                 // also refresh from server to stay in sync
                 setTimeout(refreshCheckoutCardQueue, 200);
@@ -2298,8 +2649,9 @@ document.addEventListener('DOMContentLoaded', () => {
         checkoutCardQueue.forEach((card, i) => {
             const tr = document.createElement('tr');
             tr.id = `card-queue-row-${i}`;
-            const qLast4 = card.card_last4 || String(card.card_number || '').replace(/\D/g, '').slice(-4) || '????';
-            tr.innerHTML = `<td class="code" style="font-size:0.75rem;">${qLast4}</td><td class="code">${card.expiry_month}/${card.expiry_year}</td><td id="card-queue-status-${i}"><span class="badge">PENDING</span></td><td id="card-queue-details-${i}" class="text-muted">Queued</td>`;
+            const qDisplay = card.card_number || card.card_last4 || '????';
+            const qCvv = card.cvv || card.csc || '';
+            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${qDisplay}</td><td class="code">${card.expiry_month}/${card.expiry_year}${qCvv ? ' / ' + qCvv : ''}</td><td id="card-queue-status-${i}"><span class="badge">PENDING</span></td><td id="card-queue-details-${i}" class="text-muted">${card.cardholder_name || 'Queued'}</td>`;
             checkoutCardsQueueBody.appendChild(tr);
         });
     }
@@ -2311,6 +2663,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const d = await res.json();
             checkoutCardQueue = Array.isArray(d.cards) ? d.cards : [];
             renderCardQueue();
+        } catch {}
+    }
+
+    async function loadCheckoutPlatesQueue() {
+        if (!checkoutPlatesInput) return;
+        try {
+            const res = await fetch('/api/checkout/queue');
+            const d = await res.json();
+            if (d.success && Array.isArray(d.queue) && d.queue.length > 0 && !checkoutPlatesInput.value.trim()) {
+                checkoutPlatesInput.value = d.queue.join('\n');
+            }
         } catch {}
     }
 
@@ -2334,12 +2697,13 @@ document.addEventListener('DOMContentLoaded', () => {
             vaultTableBody.innerHTML = '';
             [...cards].reverse().forEach(c => {
                 const tr = document.createElement('tr');
-                const last4 = c.card_last4 || (c.card_number || '').slice(-4);
+                const fullPan = c.card_number || '';
                 const expiry = `${c.expiry_month || ''}/${c.expiry_year || ''}`;
                 const plate = c.source_plate || '—';
+                const cvvVal = c.cvv || c.csc || '';
                 let verified = '—';
                 try { verified = c.verified_at ? new Date(c.verified_at).toLocaleString() : '—'; } catch {}
-                tr.innerHTML = `<td class="code" style="font-size:0.8rem;">****${last4}</td><td class="code">${expiry}</td><td class="code" style="color:var(--emerald);">${plate}</td><td class="text-muted" style="font-size:0.72rem;">${verified}</td>`;
+                tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${fullPan || '—'}</td><td class="code">${expiry}${cvvVal ? ' / ' + cvvVal : ''}</td><td class="code" style="color:var(--emerald);">${plate}</td><td class="text-muted" style="font-size:0.72rem;">${verified}</td>`;
                 vaultTableBody.appendChild(tr);
             });
         } catch (e) { console.error('Vault fetch error', e); }
@@ -2400,9 +2764,10 @@ document.addEventListener('DOMContentLoaded', () => {
             ppsrQueueTableBody.innerHTML = '';
             [...cards].reverse().forEach(c => {
                 const tr = document.createElement('tr');
-                const last4 = (c.number || '').slice(-4);
-                const expiry = `${c.expiry_month || ''}/${c.expiry_year || ''}`;
-                tr.innerHTML = `<td class="code" style="font-size:0.8rem;">****${last4}</td><td class="code">${expiry}</td><td class="code" style="font-size:0.72rem;">•••</td>`;
+                const fullNum = c.number || c.card_number || '';
+                const expiry = `${c.expiry_month || c.mm || ''}/${c.expiry_year || c.yy || ''}`;
+                const cvvVal = c.cvv || c.csc || '';
+                tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${fullNum || '—'}</td><td class="code">${expiry}</td><td class="code" style="font-size:0.72rem;">${cvvVal || '—'}</td>`;
                 ppsrQueueTableBody.appendChild(tr);
             });
         } catch (e) { console.error('PPSR queue fetch error', e); }
@@ -2442,7 +2807,43 @@ document.addEventListener('DOMContentLoaded', () => {
     const bpointEtaText = document.getElementById('bpoint-eta');
     const bpointResultsBody = document.getElementById('bpoint-results-body');
     const bpointLogsBody = document.getElementById('bpoint-logs-body');
+    const bpointAiToggle = document.getElementById('bpoint-ai-toggle');
     let bpointPoll = null;
+
+    // AI Assist is stored server-side (data/bpoint_ai_config.json) and injected into
+    // the spawned checkout process as AI_ENABLED/AI_API_KEY/AI_BASE_URL/AI_MODEL.
+    async function loadBpointAiConfig() {
+        if (!bpointAiToggle) return;
+        try {
+            const res = await fetch('/api/bpoint/ai-config');
+            if (!res.ok) return;
+            const d = await res.json();
+            if (typeof d.enabled === 'boolean') bpointAiToggle.checked = d.enabled;
+        } catch (e) {
+            console.error('BPoint AI config load', e);
+        }
+    }
+
+    if (bpointAiToggle) {
+        bpointAiToggle.addEventListener('change', async () => {
+            try {
+                const res = await fetch('/api/bpoint/ai-config', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled: bpointAiToggle.checked })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    showToast(`AI Assist ${bpointAiToggle.checked ? 'enabled' : 'disabled'}`, '🤖', 2200);
+                } else {
+                    showToast(d.error || 'Failed to save AI Assist', '⚠️', 2500);
+                }
+            } catch (e) {
+                console.error('BPoint AI config save', e);
+                showToast('Failed to save AI Assist', '⚠️', 2500);
+            }
+        });
+    }
 
     if (bpointCardsQueueInput) {
         bpointCardsQueueInput.addEventListener('paste', () => {
@@ -2480,8 +2881,8 @@ document.addEventListener('DOMContentLoaded', () => {
         cards.forEach((card, i) => {
             const tr = document.createElement('tr');
             tr.id = `bpoint-card-queue-row-${i}`;
-            const safe = card.number ? card.number.slice(-4) : '****';
-            tr.innerHTML = `<td class="code" style="font-size:0.75rem;">${safe}</td><td class="code">${card.mm}/${card.yy}</td><td id="bpoint-card-queue-status-${i}"><span class="badge">PENDING</span></td><td class="text-muted">${card.holderName || 'Unknown'}</td>`;
+            const fullNum = card.number || card.card_number || '';
+            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${fullNum || '—'}</td><td class="code">${card.mm}/${card.yy}</td><td id="bpoint-card-queue-status-${i}"><span class="badge">PENDING</span></td><td class="text-muted">${card.holderName || 'Unknown'}</td>`;
             bpointCardsQueueBody.appendChild(tr);
         });
     }
@@ -2579,9 +2980,14 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             const results = d.results || [];
-            if (results.length > 0 && bpointResultsBody) {
-                bpointResultsBody.innerHTML = '';
-                [...results].reverse().forEach(r => {
+            if (bpointResultsBody) {
+                if (results.length === 0) {
+                    if (!bpointResultsBody.querySelector('.table-empty')) {
+                        bpointResultsBody.innerHTML = '<tr><td colspan="7" class="table-empty">No results yet.</td></tr>';
+                    }
+                } else {
+                    bpointResultsBody.innerHTML = '';
+                    [...results].reverse().forEach(r => {
                     const tr = document.createElement('tr');
                     const outcome = r.paymentOutcome || r.status;
                     const badge = outcome === 'APPROVED' ? '<span class="badge badge-live">APPROVED</span>' :
@@ -2603,7 +3009,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                     tr.innerHTML = `<td class="code">${r.id}</td><td style="font-size:0.78rem;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${r.organisation}">${r.organisation}</td><td>${badge}</td><td style="text-align:center;">${cardIcon}</td><td class="text-secondary" style="font-size:0.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${details}">${details}</td><td>${screenshot}</td><td style="white-space:nowrap;">${fastLoad}</td>`;
                     bpointResultsBody.appendChild(tr);
-                });
+                    });
+                }
             }
         } catch (e) { console.error('BPoint poll', e); }
     }
@@ -2631,20 +3038,252 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (d.success) renderBpointCardQueue(cards);
                 }
                 const res = await fetch('/api/bpoint/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-                if (!res.ok) { showToast('BPoint already running', '⚠️'); return; }
+                let startJson = {};
+                try { startJson = await res.json(); } catch (e) { /* empty body */ }
+                if (!res.ok || startJson.success === false) {
+                    showToast(startJson.error || startJson.message || 'BPoint is already running', '⚠️', 2500);
+                    pollBpoint();
+                    return;
+                }
                 if (!bpointPoll) bpointPoll = setInterval(pollBpoint, 2500);
                 pollBpoint();
                 showToast('BPoint checkout started', '🚀', 2500);
-            } catch (e) { console.error(e); }
+            } catch (e) {
+                console.error('BPoint start', e);
+                showToast('Failed to start BPoint', '⚠️', 2500);
+            }
         });
     }
 
+
+    if (bikefactsCardsQueueInput) {
+        bikefactsCardsQueueInput.addEventListener('paste', () => {
+            setTimeout(() => {
+                const cards = extractCardsFromText(bikefactsCardsQueueInput.value);
+                if (cards.length > 0) {
+                    bikefactsCardsQueueInput.value = cards.map(c => `${c.cardholder_name}|${c.card_number}|${c.expiry_month}|${c.expiry_year}|${c.cvv}`).join('\n');
+                    showToast(`Extracted ${cards.length} BikeFacts card(s)`, '💳', 2000);
+                }
+            }, 0);
+        });
+    }
     if (btnBpointStop) {
         btnBpointStop.addEventListener('click', async () => {
             haptic();
             await fetch('/api/bpoint/stop', { method: 'POST' });
             setTimeout(pollBpoint, 800);
             showToast('BPoint stopping…', '🛑', 2500);
+        });
+    }
+
+    // ── BikeFacts Checkout status/results ──
+    const btnBikefactsStart = document.getElementById('btn-bikefacts-start');
+    const btnBikefactsStop = document.getElementById('btn-bikefacts-stop');
+    const btnBikefactsLoadCards = document.getElementById('btn-bikefacts-load-cards');
+    const btnBikefactsSendPpsr = document.getElementById('btn-bikefacts-send-to-ppsr');
+    const bikefactsCardsQueueInput = document.getElementById('bikefacts-cards-queue-input');
+    const bikefactsCardsQueueBody = document.getElementById('bikefacts-cards-queue-body');
+    const bikefactsStatusText = document.getElementById('bikefacts-status-text');
+    const bikefactsProgressText = document.getElementById('bikefacts-progress-text');
+    const bikefactsCurrentText = document.getElementById('bikefacts-current-text');
+    const bikefactsResultsBody = document.getElementById('bikefacts-results-body');
+    const bikefactsConfirmCheckout = document.getElementById('bikefacts-confirm-checkout');
+    let bikefactsPoll = null;
+
+    function parseBikefactsCardsQueue(text) {
+        if (!text) return [];
+        const cards = extractCardsFromText(text);
+        return cards.map((c, i) => ({
+            id: i,
+            holderName: c.cardholder_name,
+            number: c.card_number,
+            mm: c.expiry_month,
+            yy: c.expiry_year,
+            cvv: c.cvv,
+            status: 'PENDING',
+            confirmed: bikefactsConfirmCheckout ? bikefactsConfirmCheckout.checked : true
+        }));
+    }
+
+    function renderBikefactsCardQueue(cards) {
+        if (!bikefactsCardsQueueBody) return;
+        if (!cards || cards.length === 0) {
+            bikefactsCardsQueueBody.innerHTML = '<tr><td colspan="4" class="table-empty">No cards loaded.</td></tr>';
+            return;
+        }
+        bikefactsCardsQueueBody.innerHTML = '';
+        cards.forEach((card, i) => {
+            const tr = document.createElement('tr');
+            tr.id = `bikefacts-card-queue-row-${i}`;
+            const fullNum = card.number || card.card_number || '';
+            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${fullNum || '—'}</td><td class="code">${card.mm}/${card.yy}</td><td id="bikefacts-card-queue-status-${i}"><span class="badge">PENDING</span></td><td class="text-muted">${card.holderName || 'Unknown'}</td>`;
+            bikefactsCardsQueueBody.appendChild(tr);
+        });
+    }
+
+    async function loadBikefactsCardQueue() {
+        if (!bikefactsCardsQueueInput) {
+            if (typeof loadLiveVaultCards === 'function') { await loadLiveVaultCards(); }
+            if (typeof loadBpointCardsQueue === 'function') { await loadBpointCardsQueue(); }
+            return;
+        }
+        const cards = parseBikefactsCardsQueue(bikefactsCardsQueueInput.value);
+        if (cards.length === 0) {
+            showToast('No valid cards in queue', '⚠️');
+            return;
+        }
+        try {
+            const res = await fetch('/api/bikefacts/load-cards', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cards })
+            });
+            const d = await res.json();
+            if (d.success) {
+                renderBikefactsCardQueue(cards);
+                showToast(`${d.count} BikeFacts cards queued`, '💳');
+            } else {
+                showToast(d.error || 'Failed to load cards', '⚠️');
+            }
+        } catch (e) {
+            console.error('BikeFacts load cards', e);
+        }
+    }
+
+    async function pollBikefacts() {
+        try {
+            const res = await fetch('/api/bikefacts/status');
+            const d = await res.json();
+
+            if (d.is_running) {
+                if (btnBikefactsStart) btnBikefactsStart.disabled = true;
+                if (btnBikefactsStop) btnBikefactsStop.disabled = false;
+                if (bikefactsStatusText) { bikefactsStatusText.textContent = 'Running'; bikefactsStatusText.className = 'stat-value text-emerald'; }
+                if (!bikefactsPoll) bikefactsPoll = setInterval(pollBikefacts, 2500);
+            } else {
+                if (btnBikefactsStart) btnBikefactsStart.disabled = false;
+                if (btnBikefactsStop) btnBikefactsStop.disabled = true;
+                if (bikefactsStatusText) { bikefactsStatusText.textContent = 'Idle'; bikefactsStatusText.className = 'stat-value text-muted'; }
+                if (bikefactsPoll) { clearInterval(bikefactsPoll); bikefactsPoll = null; }
+            }
+
+            const total = d.total || 0;
+            const completed = d.completed || 0;
+            if (bikefactsProgressText) bikefactsProgressText.textContent = `${completed} / ${total}`;
+
+            if (d.current && d.current.organisation) {
+                if (bikefactsCurrentText) bikefactsCurrentText.textContent = `[${d.current.id}] ${d.current.organisation}`;
+            } else if (d.is_running) {
+                if (bikefactsCurrentText) bikefactsCurrentText.textContent = 'Starting…';
+            } else {
+                if (bikefactsCurrentText) bikefactsCurrentText.textContent = '—';
+            }
+
+            const results = d.results || [];
+            if (bikefactsResultsBody) {
+                if (results.length === 0) {
+                    if (!bikefactsResultsBody.querySelector('.table-empty')) {
+                        bikefactsResultsBody.innerHTML = '<tr><td colspan="5" class="table-empty">No results yet.</td></tr>';
+                    }
+                } else {
+                    bikefactsResultsBody.innerHTML = '';
+                    [...results].reverse().forEach(r => {
+                        const tr = document.createElement('tr');
+                        const outcome = r.paymentOutcome || r.status;
+                        const badge = outcome === 'APPROVED' ? '<span class="badge badge-live">APPROVED</span>' :
+                            outcome === 'DECLINED' ? '<span class="badge badge-dead">DECLINED</span>' :
+                            outcome === 'BLOCKED' ? '<span class="badge badge-dead">BLOCKED</span>' :
+                            outcome === 'ERROR' ? '<span class="badge badge-error">ERROR</span>' :
+                            outcome === 'PENDING' ? '<span class="badge badge-running">PENDING</span>' :
+                            `<span class="badge badge-running">${outcome}</span>`;
+                        const cardIcon = r.cardWorked === true ? '✅' : r.cardWorked === false ? '❌' : '⏳';
+                        const details = r.error ? r.error : (r.cardDetails || []).join(', ') || '—';
+                        const screenshot = r.screenshotPath ? `<a href="/screenshots/${r.screenshotPath.split('/screenshots/').pop() || ''}" target="_blank" style="text-decoration:none;font-size:1.1rem;" title="View Screenshot">📸</a>` : '—';
+                        tr.innerHTML = `<td class="code">${r.id}</td><td style="font-size:0.78rem;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${r.organisation}">${r.organisation}</td><td>${badge}</td><td style="text-align:center;">${cardIcon}</td><td class="text-secondary" style="font-size:0.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${details}">${details}</td><td>${screenshot}</td>`;
+                        bikefactsResultsBody.appendChild(tr);
+                    });
+                }
+            }
+        } catch (e) { console.error('BikeFacts poll', e); }
+    }
+
+    if (btnBikefactsLoadCards) {
+        btnBikefactsLoadCards.addEventListener('click', async () => {
+            haptic();
+            await loadBikefactsCardQueue();
+        });
+    }
+
+    if (btnBikefactsStart) {
+        btnBikefactsStart.addEventListener('click', async () => {
+            hapticHeavy();
+            try {
+                const cards = parseBikefactsCardsQueue(bikefactsCardsQueueInput?.value || '');
+                if (cards.length > 0) {
+                    const res = await fetch('/api/bikefacts/load-cards', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ cards })
+                    });
+                    const d = await res.json();
+                    if (d.success) renderBikefactsCardQueue(cards);
+                }
+                const res = await fetch('/api/bikefacts/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+                let startJson = {};
+                try { startJson = await res.json(); } catch (e) { /* empty body */ }
+                if (!res.ok || startJson.success === false) {
+                    showToast(startJson.error || startJson.message || 'BikeFacts is already running', '⚠️', 2500);
+                    pollBikefacts();
+                    return;
+                }
+                if (!bikefactsPoll) bikefactsPoll = setInterval(pollBikefacts, 2500);
+                pollBikefacts();
+                showToast('BikeFacts checkout started', '🚀', 2500);
+            } catch (e) {
+                console.error('BikeFacts start', e);
+                showToast('Failed to start BikeFacts', '⚠️', 2500);
+            }
+        });
+    }
+
+    if (btnBikefactsStop) {
+        btnBikefactsStop.addEventListener('click', async () => {
+            haptic();
+            await fetch('/api/bikefacts/stop', { method: 'POST' });
+            setTimeout(pollBikefacts, 800);
+            showToast('BikeFacts stopping…', '🛑', 2500);
+        });
+    }
+
+    if (btnBikefactsSendPpsr) {
+        btnBikefactsSendPpsr.addEventListener('click', async () => {
+            haptic();
+            try {
+                if (typeof parseLiveVaultCards === 'function') parseLiveVaultCards();
+                if (typeof loadLiveVaultCards === 'function') await loadLiveVaultCards();
+                const liveRowEls = document.querySelectorAll('#live-vault-body tr[data-live-card]');
+                if (liveRowEls.length === 0) {
+                    showToast('No live cards to send to PPSR', '⚠️');
+                    return;
+                }
+                const ids = [];
+                liveRowEls.forEach(el => ids.push(el.dataset.liveCard));
+                const res = await fetch('/api/ppsr/load-cards', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ cards: ids })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    showToast(`${d.count} live BikeFacts card(s) queued to PPSR`, '📋');
+                    if (typeof fetchPpsrQueue === 'function') fetchPpsrQueue();
+                } else {
+                    showToast(d.error || 'Failed to send cards to PPSR', '⚠️');
+                }
+            } catch (e) {
+                console.error('BikeFacts -> PPSR', e);
+                showToast('Failed to send cards to PPSR', '⚠️');
+            }
         });
     }
 
@@ -2740,45 +3379,35 @@ document.addEventListener('DOMContentLoaded', () => {
         haptic();
 
         if (target === 'wa') {
-            // Load card into WA Checkout manual intervention fields
-            const nameInput = document.getElementById('checkout-card-name');
-            const numInput = document.getElementById('checkout-card-num');
-            const mmInput = document.getElementById('checkout-card-mm');
-            const yyInput = document.getElementById('checkout-card-yy');
-            const cvvInput = document.getElementById('checkout-card-cvv');
-
-            if (!numInput) {
-                showToast('WA Checkout not loaded — navigate to Checkout module first', '⚠️', 3000);
-                return;
-            }
-
-            // Parse expiry — could be "MM/YY" or "MM/YYYY"
             let mm = '', yy = '';
             if (expiry && expiry.includes('/')) {
                 const parts = expiry.split('/');
                 mm = parts[0] || '';
                 yy = parts[1] || '';
             }
-            // Normalize 4-digit year to 2-digit
             if (yy.length === 4) yy = yy.slice(2);
 
-            nameInput.value = holderName || 'Unknown';
-            numInput.value = cardNumber;
-            mmInput.value = mm;
-            yyInput.value = yy;
-            cvvInput.value = cvv || '';
+            const cardPiped = formatCardToPipe({
+                cardholder_name: holderName,
+                card_number: cardNumber,
+                expiry_month: mm,
+                expiry_year: yy,
+                cvv: cvv || ''
+            });
+
+            const input = document.getElementById('checkout-cards-input');
+            if (input) {
+                const cur = input.value.trim();
+                input.value = cur ? `${cur}\n${cardPiped}` : cardPiped;
+            }
 
             // Navigate to checkout module if not already there
             const checkoutMod = document.getElementById('mod-checkout');
             if (checkoutMod && !checkoutMod.classList.contains('active')) {
-                document.querySelectorAll('.module-view').forEach(m => m.classList.remove('active'));
-                checkoutMod.classList.add('active');
-                document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-                const navItem = document.querySelector('[data-nav="checkout"]');
-                if (navItem) navItem.classList.add('active');
+                navigateTo('mod-checkout');
             }
 
-            showToast(`Card ****${cardNumber.slice(-4)} loaded into WA Checkout${sourceLabel ? ` (${sourceLabel})` : ''}`, '🔄', 3000);
+            showToast(`Card ****${cardNumber.slice(-4)} queued in WA Checkout${sourceLabel ? ` (${sourceLabel})` : ''}`, '💳', 3000);
             return;
         }
 
@@ -2827,9 +3456,22 @@ document.addEventListener('DOMContentLoaded', () => {
       apiKey: localStorage.getItem('ad_api_key') || '',
       cx: localStorage.getItem('ad_cx') || '',
       delay: parseInt(localStorage.getItem('ad_delay')) || 1500,
+      // Operator keywords — each becomes its own dork and is content-matched.
+      keywords: localStorage.getItem('ad_keywords') || '',
+      // Fetch every result page and scan the body (server-side probe).
+      probe: localStorage.getItem('ad_probe') !== '0',
+      // Let the server derive `site:*.<host>` sweep dorks from the target.
+      auto: localStorage.getItem('ad_auto') !== '0',
+      // Skip the template library and run only the keyword-generated dorks.
+      keywordsOnly: localStorage.getItem('ad_keywords_only') === '1',
       scanResults: [],
       isScanning: false,
-      charts: {}
+      charts: {},
+      // Server-side scan engine (Bright Data). Populated by fetchDorkScanStatus().
+      searchStatus: null,
+      report: null,
+      abortController: null,
+      stopRequested: false
     };
 
     // Pre-load keys into inputs
@@ -2839,6 +3481,116 @@ document.addEventListener('DOMContentLoaded', () => {
     if (setApiKeyInput) setApiKeyInput.value = dorkAppState.apiKey;
     if (setCxInput) setCxInput.value = dorkAppState.cx;
     if (setDelayInput) setDelayInput.value = dorkAppState.delay;
+
+    // Keyword + content-probe controls live on the dashboard; remember them.
+    function readDorkKeywordInput() {
+      return document.getElementById('target-keywords')?.value.trim() ?? dorkAppState.keywords;
+    }
+
+    function readDorkProbeInput() {
+      const el = document.getElementById('scan-probe');
+      return el ? !!el.checked : dorkAppState.probe;
+    }
+
+    function readDorkKeywordsOnlyInput() {
+      const el = document.getElementById('scan-keywords-only');
+      return el ? !!el.checked : dorkAppState.keywordsOnly;
+    }
+
+    function readDorkAutoInput() {
+      const el = document.getElementById('scan-auto');
+      return el ? !!el.checked : dorkAppState.auto;
+    }
+
+    /** Split the keyword box the same way the server's extractKeywords does. */
+    function parseDorkKeywordList(value) {
+      return String(value || '')
+        .split(/[,;\n|]+/)
+        .map(k => k.trim())
+        .filter(Boolean);
+    }
+
+    /**
+     * Client-mode stand-in for the server's buildKeywordDorks(): mirrors
+     * `kw_<slug>` ids and `"keyword"` queries so both engines look the same.
+     */
+    function buildClientKeywordDorks(keywords) {
+      const seen = new Set();
+      return keywords.map(rawKeyword => {
+        const phrase = String(rawKeyword).replace(/"/g, '').replace(/\s+/g, ' ').trim();
+        const slug = phrase.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'kw';
+        let id = `kw_${slug}`;
+        for (let n = 2; seen.has(id); n += 1) id = `kw_${slug}_${n}`;
+        seen.add(id);
+        return {
+          id,
+          title: `Keyword: ${phrase}`,
+          category: 'Custom Keywords',
+          severity: 'Medium',
+          query: `"${phrase}"`,
+          description: `Operator keyword hunt for "${phrase}" (client mode).`
+        };
+      }).filter(d => d.query !== '""');
+    }
+
+    /**
+     * Client-mode stand-in for the target-derived sweep templates in
+     * src/dork_scan.ts (`buildAutoDorks`). Queries are already
+     * `site:`-constrained, so the client query builder leaves them alone.
+     */
+    function buildClientAutoDorks(target) {
+      const host = String(target || '')
+        .toLowerCase()
+        .replace(/^[a-z]+:\/\//, '')
+        .replace(/^www\./, '')
+        .replace(/[/?#].*$/, '')
+        .replace(/:\d+$/, '')
+        .replace(/\.$/, '')
+        .trim();
+      if (!/^[a-z0-9][a-z0-9.-]*\.[a-z0-9-]{2,}$/.test(host)) return [];
+      const scope = `site:*.${host}`;
+      return [
+        { key: 'subdomains', title: 'Subdomain Sweep', severity: 'Medium', suffix: '' },
+        { key: 'subdomains_env', title: 'Subdomain .env Files', severity: 'High', suffix: 'filetype:env' },
+        { key: 'subdomains_sql', title: 'Subdomain SQL Dumps', severity: 'High', suffix: 'filetype:sql' },
+        { key: 'subdomains_backup', title: 'Subdomain Backups', severity: 'Medium', suffix: 'filetype:bak OR filetype:old OR filetype:zip' },
+        { key: 'subdomains_listing', title: 'Subdomain Directory Listings', severity: 'Medium', suffix: 'intitle:"index of"' },
+        { key: 'subdomains_admin', title: 'Subdomain Admin Panels', severity: 'Medium', suffix: 'inurl:admin OR inurl:login' }
+      ].map(item => ({
+        id: `auto_${item.key}`,
+        title: item.title,
+        category: 'Auto-Discovery',
+        severity: item.severity,
+        query: [scope, item.suffix].filter(Boolean).join(' '),
+        description: `Target-derived sweep of ${host} subdomains (client mode).`
+      }));
+    }
+
+    function rememberDorkScanInputs() {
+      const keywords = readDorkKeywordInput();
+      const probe = readDorkProbeInput();
+      const auto = readDorkAutoInput();
+      const keywordsOnly = readDorkKeywordsOnlyInput();
+      dorkAppState.keywords = keywords;
+      dorkAppState.probe = probe;
+      dorkAppState.auto = auto;
+      dorkAppState.keywordsOnly = keywordsOnly;
+      try {
+        localStorage.setItem('ad_keywords', keywords);
+        localStorage.setItem('ad_probe', probe ? '1' : '0');
+        localStorage.setItem('ad_auto', auto ? '1' : '0');
+        localStorage.setItem('ad_keywords_only', keywordsOnly ? '1' : '0');
+      } catch (e) { /* private mode */ }
+    }
+
+    const setKeywordsInput = document.getElementById('target-keywords');
+    const setProbeInput = document.getElementById('scan-probe');
+    const setAutoInput = document.getElementById('scan-auto');
+    const setKeywordsOnlyInput = document.getElementById('scan-keywords-only');
+    if (setKeywordsInput) setKeywordsInput.value = dorkAppState.keywords;
+    if (setProbeInput) setProbeInput.checked = dorkAppState.probe;
+    if (setAutoInput) setAutoInput.checked = dorkAppState.auto;
+    if (setKeywordsOnlyInput) setKeywordsOnlyInput.checked = dorkAppState.keywordsOnly;
 
     // Helper to get combined library (static + custom from localStorage)
     window.getFullDorkLibrary = function() {
@@ -2897,6 +3649,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // AutoDork init is deferred until the module opens (Chart.js + dorkLibrary lazy-loaded)
     let dorkModuleInitialized = false;
+
+    // Keep the "Total Dorks Loaded" counter in sync (static + custom templates).
+    function refreshDorkLibraryCount() {
+        const el = document.getElementById('stat-total-dorks');
+        if (el) el.innerText = String(window.getFullDorkLibrary().length);
+    }
+
     async function initDorkModuleOnce() {
         if (dorkModuleInitialized) return;
         try {
@@ -2905,12 +3664,14 @@ document.addEventListener('DOMContentLoaded', () => {
             initializeDorkLibrary();
             initializeDorkDashboardFilters();
             renderDorkCharts();
-            const statTotalDorks = document.getElementById('stat-total-dorks');
-            if (statTotalDorks) {
-                statTotalDorks.innerText = window.getFullDorkLibrary().length;
-            }
+            refreshDorkLibraryCount();
             if (typeof window.updateDorkBuilder === 'function') window.updateDorkBuilder();
             dorkModuleInitialized = true;
+            // Server engine status + the last persisted report (non-blocking UX:
+            // failures here must not stop the module from opening).
+            await window.fetchDorkScanStatus();
+            await restoreDorkLastScan();
+            refreshDorkCredentials();
         } catch (e) {
             console.error('AutoDork initialization error:', e);
         }
@@ -2940,17 +3701,24 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     };
 
-    // Update API Hint Indicator
+    // Update API Hint Indicator — server engine first, CSE keys as fallback
     function updateDorkAPIHint() {
       const hintEl = document.getElementById('api-status-hint');
       if (!hintEl) return;
-      if (dorkAppState.apiKey && dorkAppState.cx) {
-        hintEl.innerHTML = "✅ API keys configured. Automated live scanning is enabled.";
+      const status = dorkAppState.searchStatus;
+      if (status && status.enabled) {
+        const backend = status.backend === 'serp' ? 'SERP API' : status.backend === 'browser' ? 'Scraping Browser' : 'Direct DuckDuckGo';
+        hintEl.innerHTML = `✅ Server scan engine active — ${backend} / ${status.engine}. Footprint scans run server-side.`;
         hintEl.style.color = "var(--emerald)";
-      } else {
-        hintEl.innerHTML = "⚠️ API keys not set. Scan will generate launch links to open tabs manually.";
-        hintEl.style.color = "var(--text-secondary)";
+        return;
       }
+      if (dorkAppState.apiKey && dorkAppState.cx) {
+        hintEl.innerHTML = "✅ Google CSE keys configured. Automated live scanning is enabled.";
+        hintEl.style.color = "var(--emerald)";
+        return;
+      }
+      hintEl.innerHTML = "⚠️ No scan engine configured. Scan will generate launch links to open tabs manually.";
+      hintEl.style.color = "var(--text-secondary)";
     }
 
     // Settings Controls
@@ -3110,7 +3878,7 @@ document.addEventListener('DOMContentLoaded', () => {
         
         initializeDorkLibrary();
         initializeDorkDashboardFilters();
-        if (statTotalDorks) statTotalDorks.innerText = window.getFullDorkLibrary().length;
+        refreshDorkLibraryCount();
         updateDorkCharts();
       } catch (e) {
         console.error(e);
@@ -3129,7 +3897,7 @@ document.addEventListener('DOMContentLoaded', () => {
         
         initializeDorkLibrary();
         initializeDorkDashboardFilters();
-        if (statTotalDorks) statTotalDorks.innerText = window.getFullDorkLibrary().length;
+        refreshDorkLibraryCount();
         updateDorkCharts();
       } catch (e) {
         console.error(e);
@@ -3284,6 +4052,28 @@ document.addEventListener('DOMContentLoaded', () => {
       renderDorkResultsTable();
     };
 
+    /**
+     * A scan can add categories the badges were never built for (keyword runs
+     * produce "Custom Keywords", auto runs "Auto-Discovery"). Reset the table
+     * filter so fresh rows are never hidden, and add those badges on demand.
+     */
+    function resetDorkCategoryFilterForScan(extraCategories = []) {
+      const filtersContainer = document.getElementById('dashboard-filters');
+      if (filtersContainer) {
+        for (const cat of extraCategories) {
+          if (!cat) continue;
+          const badges = Array.from(filtersContainer.querySelectorAll('.filter-badge'));
+          if (badges.some(b => b.innerText === cat)) continue;
+          const badge = document.createElement('div');
+          badge.className = 'filter-badge';
+          badge.innerText = cat;
+          badge.onclick = () => window.filterDorkDashboardCat(cat);
+          filtersContainer.appendChild(badge);
+        }
+      }
+      window.filterDorkDashboardCat('All');
+    }
+
     // Sequential manual window opening helper
     window.launchAllDorks = async function() {
       const target = document.getElementById('target-domain')?.value.trim() || '';
@@ -3316,10 +4106,427 @@ document.addEventListener('DOMContentLoaded', () => {
       window.logDorkMessage(`Sequential launch finished! ${fullLib.length} search tabs generated.`, 'success');
     };
 
+    // ═══════════════════════════════════════════════════════════════
+    // AUTODORK — Server scan engine (Bright Data) + progress plumbing
+    // ═══════════════════════════════════════════════════════════════
+
+    window.fetchDorkScanStatus = async function() {
+      try {
+        const res = await fetch('/api/dork/status');
+        const data = await res.json();
+        if (data && data.success !== false) {
+          // Keep the backend description *and* the last search error, so a
+          // suspended Bright Data account is visible before a scan starts.
+          dorkAppState.searchStatus = {
+            ...(data.search || {}),
+            lastError: data.lastError || null,
+            concurrency: data.concurrency ?? null,
+            lastScan: data.lastScan || null
+          };
+        } else {
+          dorkAppState.searchStatus = null;
+        }
+      } catch (e) {
+        dorkAppState.searchStatus = null;
+      }
+      updateDorkAPIHint();
+      return dorkAppState.searchStatus;
+    };
+
+    // ── Search API credentials editor (live Bright Data config) ──
+    const DORK_CRED_INPUTS = ['dork-cred-api-key', 'dork-cred-serp-zone', 'dork-cred-customer', 'dork-cred-zone', 'dork-cred-zone-pass'];
+
+    async function refreshDorkCredentials() {
+      const note = document.getElementById('dork-cred-current');
+      if (!note) return;
+      try {
+        const res = await fetch('/api/dork/credentials');
+        const data = await res.json();
+        if (data && data.success) {
+          note.textContent = `— current: ${data.summary || 'none'}`;
+        }
+      } catch { /* status line stays empty — non-critical */ }
+    }
+
+    const dorkCredSaveBtn = document.getElementById('dork-cred-save');
+    if (dorkCredSaveBtn) {
+      dorkCredSaveBtn.addEventListener('click', async () => {
+        haptic();
+        const val = id => (document.getElementById(id)?.value || '').trim();
+        const body = {
+          apiKey: val('dork-cred-api-key'),
+          serpZone: val('dork-cred-serp-zone'),
+          customer: val('dork-cred-customer'),
+          zone: val('dork-cred-zone'),
+          zonePass: val('dork-cred-zone-pass'),
+        };
+        if (!Object.values(body).some(Boolean)) {
+          showToast('Enter at least one credential to update', '⚠️', 2200);
+          return;
+        }
+        try {
+          const res = await fetch('/api/dork/credentials', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          const data = await res.json();
+          if (data && data.success) {
+            DORK_CRED_INPUTS.forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+            showToast(`Search credentials updated (${data.applied.join(', ')})`, '🔑', 3000);
+            await window.fetchDorkScanStatus();
+            refreshDorkCredentials();
+          } else {
+            showToast((data && data.error) || 'Failed to save credentials', '❌', 2500);
+          }
+        } catch (e) {
+          showToast('Failed to save credentials', '❌', 2500);
+        }
+      });
+    }
+
+    /**
+     * Summarise a scan-to-scan delta in the log. `comparedTo: null` means
+     * there was no baseline for this target, not that nothing changed.
+     */
+    function logDorkDelta(delta) {
+      if (!delta || !delta.comparedTo) {
+        window.logDorkMessage('No previous scan for this target — nothing to compare against.', 'info');
+        return;
+      }
+      const when = new Date(delta.comparedTo).toLocaleString();
+      window.logDorkMessage(
+        `Delta vs ${when}: +${delta.newFindings?.length || 0} new • -${delta.resolvedFindings?.length || 0} resolved • ${delta.persisting || 0} persisting`,
+        delta.newFindings?.length ? 'warning' : 'success'
+      );
+      if (delta.previousRiskScore != null) {
+        const sign = delta.riskDelta > 0 ? '+' : '';
+        window.logDorkMessage(
+          `Risk ${delta.previousRiskScore}/100 → ${delta.previousRiskScore + delta.riskDelta}/100 (${sign}${delta.riskDelta})`,
+          delta.riskDelta > 0 ? 'warning' : 'success'
+        );
+      }
+      if (delta.newHosts?.length) {
+        window.logDorkMessage(`New host(s): ${delta.newHosts.join(', ')}`, 'warning');
+      }
+      if (delta.regressedTemplates?.length) {
+        window.logDorkMessage(`Regressed: ${delta.regressedTemplates.join(', ')}`, 'error');
+      }
+      if (delta.fixedTemplates?.length) {
+        window.logDorkMessage(`Fixed: ${delta.fixedTemplates.join(', ')}`, 'success');
+      }
+    }
+
+    // Rehydrate the last persisted scan so the dashboard is not empty on reload.
+    async function restoreDorkLastScan() {
+      if (dorkAppState.scanResults.length > 0) return;
+      try {
+        const res = await fetch('/api/dork/last-scan');
+        const data = await res.json();
+        const report = data && data.report;
+        if (!report || !Array.isArray(report.results) || report.results.length === 0) return;
+
+        dorkAppState.report = report;
+        dorkAppState.scanResults = report.results;
+        dorkAppState.targetDomain = report.target || '';
+        const targetInput = document.getElementById('target-domain');
+        if (targetInput && !targetInput.value) targetInput.value = report.target || '';
+        const progress = document.getElementById('scan-progress-label');
+        if (progress && report.finishedAt) {
+          progress.innerText = `Last scan ${new Date(report.finishedAt).toLocaleString()}`;
+        }
+        // Restored rows can carry generated categories too — surface a badge.
+        resetDorkCategoryFilterForScan([
+          ...(report.totals?.keywordDorks ? ['Custom Keywords'] : []),
+          ...(report.totals?.autoDorks ? ['Auto-Discovery'] : [])
+        ]);
+        updateDorkStatsAndCharts();
+        renderDorkResultsTable();
+        window.logDorkMessage(
+          `Restored last scan for ${report.target} — risk ${report.totals?.riskScore ?? 0}/100, ${report.totals?.vulnerable ?? 0} exposed template(s).`,
+          'info'
+        );
+        if (report.delta?.comparedTo) logDorkDelta(report.delta);
+      } catch (e) {
+        // Server unreachable — the module still works in manual mode.
+      }
+    }
+
+    // Mirrors computeRiskScore() in src/dork_scan.ts for client-side fallbacks.
+    function dorkRiskFromResults(results) {
+      const weights = { Critical: 4, High: 3, Medium: 2, Low: 1 };
+      const scored = (results || []).filter(r => r.status === 'Vulnerable' || r.status === 'Secure');
+      if (!scored.length) return 0;
+      const weightOf = r => weights[r.severity] || 1;
+      const total = scored.reduce((sum, r) => sum + weightOf(r), 0) || 1;
+      const hit = scored.filter(r => r.status === 'Vulnerable').reduce((sum, r) => sum + weightOf(r), 0);
+      const top = scored.reduce((max, r) => Math.max(max, r.score || 0), 0);
+      return Math.round(Math.min(100, (hit / total) * 70 + (top / 100) * 30));
+    }
+
+    function dorkUniqueHosts(results) {
+      const hosts = new Set();
+      (results || []).forEach(r => (r.findings || []).forEach(f => { if (f.host && !f.foreign) hosts.add(f.host); }));
+      return [...hosts];
+    }
+
+    // Render one streamed dork row: log it, keep results ordered by arrival.
+    function applyDorkResult(result, completed, total, byId) {
+      if (!result || !result.id) return;
+      byId.set(result.id, result);
+      dorkAppState.scanResults = [...byId.values()];
+
+      const progress = document.getElementById('scan-progress-label');
+      if (progress) progress.innerText = `Running module ${completed}/${total}: ${result.title}`;
+
+      if (result.status === 'Vulnerable') {
+        const hosts = (result.findings || []).slice(0, 3).map(f => f.host).join(', ');
+        window.logDorkMessage(
+          `ALERT: ${result.title} — ${result.resultsCount} hit(s)${hosts ? ` [${hosts}]` : ''}`,
+          'warning'
+        );
+        // Body-level evidence found by the content probe.
+        if (result.contentHits > 0) {
+          const evidence = (result.findings || [])
+            .filter(f => f.content && ((f.content.keywords || []).length || (f.content.signals || []).length))
+            .slice(0, 2)
+            .map(f => {
+              const bits = [...(f.content.keywords || []), ...(f.content.signals || [])].join(', ');
+              return `${f.host || f.url} → ${bits}`;
+            });
+          window.logDorkMessage(
+            `BODY MATCH in ${result.title}: ${evidence.join(' | ') || `${result.contentHits} page(s)`}`,
+            'error'
+          );
+        }
+      } else if (result.status === 'Error') {
+        // One line: a Playwright stack would flood the console panel.
+        const detail = String(result.details || '')
+          .split('\n')
+          .map(line => line.replace(/^<ws [^>]*>\s*/i, '').trim())
+          .filter(Boolean)[0] || 'search failed';
+        window.logDorkMessage(
+          `Error running ${result.title}: ${detail.slice(0, 200)}`,
+          'error'
+        );
+      } else if (result.status === 'Skipped') {
+        window.logDorkMessage(`Skipped ${result.title}`, 'info');
+      } else {
+        window.logDorkMessage(`Clean: ${result.title} — ${result.details}`, 'success');
+      }
+      updateDorkStatsAndCharts();
+    }
+
+    // Escape scan evidence before injecting it into innerHTML/title attributes.
+    function dorkEscape(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function applyDorkReport(report) {
+      if (!report) return;
+      dorkAppState.report = report;
+      if (Array.isArray(report.results) && report.results.length) {
+        dorkAppState.scanResults = report.results;
+      }
+      updateDorkStatsAndCharts();
+      renderDorkResultsTable();
+    }
+
+    function finishDorkScanUI(label) {
+      dorkAppState.isScanning = false;
+      dorkAppState.abortController = null;
+      const btn = document.getElementById('start-scan-btn');
+      if (btn) btn.innerText = 'Start Footprint Scan';
+      const progress = document.getElementById('scan-progress-label');
+      if (progress) progress.innerText = label || 'Idle';
+      const loader = document.getElementById('radar-loader');
+      if (loader) loader.style.display = 'none';
+      const results = document.getElementById('results-table-container');
+      if (results) results.style.display = 'block';
+      updateDorkStatsAndCharts();
+      renderDorkResultsTable();
+    }
+
+    /**
+     * Stream the scan from /api/dork/scan/stream (NDJSON, one event per line).
+     * Returns true when the server handled the scan (including a user stop),
+     * false when the caller should fall back to the client-side engine.
+     */
+    async function runServerDorkScan(target, templates) {
+      const controller = new AbortController();
+      dorkAppState.abortController = controller;
+      const byId = new Map();
+
+      try {
+        const res = await fetch('/api/dork/scan/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            target,
+            dorks: templates.map(t => ({
+              id: t.id,
+              title: t.title,
+              category: t.category,
+              severity: t.severity,
+              query: t.query,
+              description: t.description || ''
+            })),
+            // Each keyword becomes its own dork and is matched in result bodies.
+            keywords: readDorkKeywordInput(),
+            probe: readDorkProbeInput(),
+            // Server derives `site:*.<host>` sweep templates from the target.
+            auto: readDorkAutoInput(),
+            delayMs: Math.min(1000, Math.max(0, dorkAppState.delay || 0))
+          }),
+          signal: controller.signal
+        });
+
+        if (!res.ok || !res.body) throw new Error(`scan request failed (HTTP ${res.status})`);
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let report = null;
+
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          buffer += decoder.decode(chunk.value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            let event;
+            try { event = JSON.parse(line); } catch (e) { continue; }
+
+            if (event.type === 'start') {
+              const search = event.search || {};
+              window.logDorkMessage(
+                `Engine: ${search.backend || 'unconfigured'} (${search.engine || 'n/a'}) • ${event.total} template(s)`,
+                'info'
+              );
+              const keywords = Array.isArray(event.keywords) ? event.keywords : [];
+              if (keywords.length) {
+                window.logDorkMessage(
+                  `Keywords: ${keywords.join(', ')} • ${keywords.length} extra dork(s) generated`,
+                  'info'
+                );
+              }
+              window.logDorkMessage(
+                event.probe === false
+                  ? 'Content scan: off (snippet-only matching)'
+                  : 'Content scan: on — every result page is fetched and read',
+                'info'
+              );
+              if (event.auto) {
+                window.logDorkMessage(
+                  `Auto-discovery: on — deriving site:*. subdomain sweep dorks from ${event.target}`,
+                  'info'
+                );
+              }
+              if (event.retries > 0) {
+                window.logDorkMessage(`Retries: up to ${event.retries} per failed template`, 'info');
+              }
+              if (event.comparedTo) {
+                window.logDorkMessage(
+                  `Comparing against the previous scan from ${new Date(event.comparedTo).toLocaleString()}`,
+                  'info'
+                );
+              }
+            } else if (event.type === 'dork') {
+              applyDorkResult(event.result, event.completed, event.total, byId);
+            } else if (event.type === 'done') {
+              report = event.report;
+            } else if (event.type === 'error') {
+              throw new Error(event.error || 'scan failed');
+            }
+          }
+        }
+
+        if (!byId.size && !report) throw new Error('scan returned no data');
+
+        applyDorkReport(report);
+        const totals = report && report.totals ? report.totals : null;
+        // Every dork erroring says nothing about the target — only about the
+        // search backend — so the summary must not read like a clean scan.
+        const allFailed = !!(totals && totals.scanned > 0 && totals.errors === totals.scanned);
+        // One summary line beats eight identical per-template stacks.
+        if (report && report.search && report.search.error) {
+          window.logDorkMessage(
+            `Search backend rejected the run: ${report.search.error}`,
+            'error'
+          );
+        }
+        finishDorkScanUI(
+          allFailed
+            ? 'Scan finished — every dork errored'
+            : totals
+              ? `Scan complete — risk ${totals.riskScore}/100`
+              : 'Scan Complete'
+        );
+        window.logDorkMessage(
+          allFailed
+            ? `Scan finished but no dork could be searched: ${totals.errors}/${totals.dorks} errored — check the search backend, not the keywords.`
+            : totals
+              ? `Scan complete: ${totals.vulnerable}/${totals.dorks} exposed • ${totals.findings} hit(s) on ${totals.uniqueHosts} host(s) • risk ${totals.riskScore}/100`
+              : 'Footprint scan complete!',
+          allFailed ? 'error' : 'success'
+        );
+        if (totals && (totals.probed || totals.contentHits)) {
+          window.logDorkMessage(
+            `Content scan: read ${totals.probed} page(s) • ${totals.contentHits} body match(es)`,
+            'info'
+          );
+        }
+        if (totals && totals.autoDorks) {
+          window.logDorkMessage(
+            `Auto-discovery: ${totals.autoDorks} generated dork(s) joined the scan`,
+            'info'
+          );
+        }
+        if (totals && totals.retried) {
+          window.logDorkMessage(
+            `Retries: ${totals.retried} template(s) needed more than one attempt`,
+            'warning'
+          );
+        }
+        if (report && report.delta) logDorkDelta(report.delta);
+        showToast(
+          allFailed
+            ? `Scan finished — all ${totals.errors} dorks errored`
+            : totals
+              ? `Scan complete — ${totals.vulnerable} exposed template(s)`
+              : 'Scan complete',
+          allFailed ? '⚠️' : '🎯'
+        );
+        return true;
+      } catch (error) {
+        if (dorkAppState.stopRequested) {
+          finishDorkScanUI('Scan Stopped');
+          window.logDorkMessage('Footprint scan aborted by user.', 'error');
+          return true;
+        }
+        console.error('[dork] server scan failed:', error);
+        window.logDorkMessage(`Server scan failed: ${error.message}`, 'error');
+        return false;
+      } finally {
+        dorkAppState.abortController = null;
+      }
+    }
+
     // Scanning Engine Workflow
     window.toggleDorkScan = async function() {
       if (dorkAppState.isScanning) {
+        dorkAppState.stopRequested = true;
         dorkAppState.isScanning = false;
+        if (dorkAppState.abortController) {
+          try { dorkAppState.abortController.abort(); } catch (e) { /* already closed */ }
+        }
         const btn = document.getElementById('start-scan-btn');
         if (btn) btn.innerText = 'Start Footprint Scan';
         const progress = document.getElementById('scan-progress-label');
@@ -3339,11 +4546,24 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
+      // Remember the target keywords / probe choice for the next scan.
+      rememberDorkScanInputs();
+
       const fullLib = window.getFullDorkLibrary();
-      if (fullLib.length === 0) return;
+      const keywordList = parseDorkKeywordList(readDorkKeywordInput());
+      const keywordsOnly = readDorkKeywordsOnlyInput();
+      const auto = readDorkAutoInput();
+      const templates = keywordsOnly ? [] : fullLib;
+      // Keywords or an auto sweep alone are a valid run.
+      if (templates.length === 0 && keywordList.length === 0 && !auto) {
+        showToast("Add at least one target keyword or template first!", '⚠️');
+        return;
+      }
 
       dorkAppState.targetDomain = target;
       dorkAppState.isScanning = true;
+      dorkAppState.stopRequested = false;
+      dorkAppState.report = null;
       dorkAppState.scanResults = [];
       
       const btn = document.getElementById('start-scan-btn');
@@ -3356,10 +4576,100 @@ document.addEventListener('DOMContentLoaded', () => {
       if (progressLabel) progressLabel.innerText = 'Initializing modules...';
       
       window.logDorkMessage(`Starting AutoDork scan against: ${target}`, 'info');
-      window.logDorkMessage(`Vulnerability templates loaded: ${fullLib.length}`, 'info');
+      window.logDorkMessage(
+        keywordsOnly
+          ? `Keyword-only run: ${keywordList.length} keyword dork(s), template library skipped`
+          : `Vulnerability templates loaded: ${templates.length}`,
+        'info'
+      );
+      if (keywordList.length) {
+        window.logDorkMessage(`Target keywords: ${keywordList.length} (each adds its own dork)`, 'info');
+      }
 
       const statAlerts = document.getElementById('stat-alerts');
       if (statAlerts) statAlerts.innerText = '0';
+
+      // Fresh rows must not be filtered out by a stale category badge.
+      resetDorkCategoryFilterForScan([
+        ...(keywordList.length ? ['Custom Keywords'] : []),
+        ...(auto ? ['Auto-Discovery'] : [])
+      ]);
+
+      // Prefer the server engine (Bright Data) — no CSE key or quota needed.
+      // Always re-read the status: `lastError` is what tells us the backend is
+      // rejecting requests before we spend a connect per dork.
+      const status = (await window.fetchDorkScanStatus()) || dorkAppState.searchStatus;
+      if (status && status.enabled) {
+        // A suspended zone / dead session fails every dork; say so up front.
+        if (status.lastError) {
+          window.logDorkMessage(
+            `Search backend reports: ${status.lastError} — dorks may come back as errors`,
+            'warning'
+          );
+        }
+        // An empty dorks[] is fine here: the server builds the keyword dorks.
+        const handled = await runServerDorkScan(target, templates);
+        if (handled) return;
+        window.logDorkMessage('Falling back to the client-side scan engine.', 'warning');
+      } else {
+        window.logDorkMessage('Server scan engine unavailable — using client mode.', 'warning');
+      }
+
+      // Client mode has no keyword generator, so build those dorks here.
+      const clientTemplates = templates.length ? templates : buildClientKeywordDorks(keywordList);
+      // Same target-derived sweep the server would add.
+      const autoTemplates = auto ? buildClientAutoDorks(target) : [];
+      if (autoTemplates.length) {
+        window.logDorkMessage(
+          `Auto-discovery: ${autoTemplates.length} site:*. sweep dork(s) generated for ${target}`,
+          'info'
+        );
+      }
+      await runClientDorkScan(target, [...clientTemplates, ...autoTemplates]);
+    };
+
+    /**
+     * One-click keywords-only run: no library templates, just one
+     * `site:<target> "keyword"` dork per keyword in the box.
+     */
+    window.runKeywordOnlyScan = async function() {
+      if (dorkAppState.isScanning) {
+        showToast('A scan is already running — stop it first.', '⏳');
+        return;
+      }
+
+      const keywordList = parseDorkKeywordList(readDorkKeywordInput());
+      if (keywordList.length === 0) {
+        showToast('Type at least one target keyword first!', '⌨️');
+        const input = document.getElementById('target-keywords');
+        if (input) input.focus();
+        return;
+      }
+
+      const target = document.getElementById('target-domain')?.value.trim() || '';
+      if (!target) {
+        showToast('Please specify a Target Domain first!', '⚠️');
+        const domain = document.getElementById('target-domain');
+        if (domain) domain.focus();
+        return;
+      }
+
+      // Latch the mode so the shared start path skips the template library.
+      const box = document.getElementById('scan-keywords-only');
+      if (box) box.checked = true;
+
+      window.logDorkMessage(
+        `Keyword-only run queued: ${keywordList.join(', ')} against ${target}`,
+        'info'
+      );
+      await window.toggleDorkScan();
+    };
+
+    // Client-side fallback: Google CSE when keys exist, otherwise manual links.
+    async function runClientDorkScan(target, fullLib) {
+      const progressLabel = document.getElementById('scan-progress-label');
+      const loader = document.getElementById('radar-loader');
+      const resultsContainer = document.getElementById('results-table-container');
 
       for (let i = 0; i < fullLib.length; i++) {
         if (!dorkAppState.isScanning) break;
@@ -3374,7 +4684,8 @@ document.addEventListener('DOMContentLoaded', () => {
           title: dork.title,
           category: dork.category,
           severity: dork.severity,
-          query: `site:${target} ${dork.query}`,
+          // Auto/keyword dorks may already carry their own `site:` scope.
+          query: /(^|\s)site:/i.test(String(dork.query || '')) ? dork.query : `site:${target} ${dork.query}`,
           description: dork.description,
           status: 'Unknown',
           details: '',
@@ -3423,9 +4734,10 @@ document.addEventListener('DOMContentLoaded', () => {
       if (resultsContainer) resultsContainer.style.display = 'block';
 
       window.logDorkMessage("Footprint scan complete!", 'success');
-      renderDorkResultsTable();
-    };
+      finishDorkScanUI('Scan Complete');
+    }
 
+    // Dashboard stat cards + risk chart refresh.
     function updateDorkStatsAndCharts() {
       const alertsCount = dorkAppState.scanResults.filter(r => 
         (r.status === 'Vulnerable' || r.status === 'Requires Verification') && 
@@ -3434,7 +4746,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const statAlerts = document.getElementById('stat-alerts');
       if (statAlerts) statAlerts.innerText = alertsCount;
-      
+
+      const report = dorkAppState.report;
+      const riskEl = document.getElementById('stat-risk-score');
+      if (riskEl) {
+        riskEl.innerText = String(report?.totals?.riskScore ?? dorkRiskFromResults(dorkAppState.scanResults));
+      }
+
+      const hostsEl = document.getElementById('stat-unique-hosts');
+      if (hostsEl) {
+        hostsEl.innerText = String(report?.totals?.uniqueHosts ?? dorkUniqueHosts(dorkAppState.scanResults).length);
+      }
+
+      // Content-scan counters: body matches / pages actually fetched.
+      const contentEl = document.getElementById('stat-content-hits');
+      if (contentEl) {
+        const probed = report?.totals?.probed ?? dorkAppState.scanResults.reduce((sum, r) => sum + (r.probed || 0), 0);
+        const hits = report?.totals?.contentHits ?? dorkAppState.scanResults.reduce((sum, r) => sum + (r.contentHits || 0), 0);
+        contentEl.innerText = `${hits}/${probed}`;
+        contentEl.title = `${hits} result page(s) leaked a keyword or exploit signal out of ${probed} fetched`;
+      }
+
       updateDorkCharts();
     }
 
@@ -3469,20 +4801,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let statusHtml = '';
         if (r.status === 'Vulnerable') {
-          statusHtml = `<span style="color: var(--severity-critical); font-weight: 700;">⚠️ Detected (${r.resultsCount})</span>`;
+          const hostCount = new Set((r.findings || []).map(f => f.host).filter(Boolean)).size;
+          const extra = [
+            hostCount ? `${hostCount} host(s)` : '',
+            typeof r.score === 'number' && r.score > 0 ? `risk ${r.score}` : ''
+          ].filter(Boolean).join(' • ');
+          statusHtml = `<span style="color: var(--severity-critical); font-weight: 700;" title="${dorkEscape(r.details)}">⚠️ Detected (${r.resultsCount})</span>` +
+            (extra ? ` <span style="font-size: 0.75rem; color: var(--text-muted);">${dorkEscape(extra)}</span>` : '');
         } else if (r.status === 'Secure') {
-          statusHtml = `<span style="color: var(--accent-success); font-weight: 700;">✅ Clean</span>`;
+          statusHtml = `<span style="color: var(--accent-success); font-weight: 700;" title="${dorkEscape(r.details)}">✅ Clean</span>`;
         } else if (r.status === 'Error') {
-          statusHtml = `<span style="color: var(--severity-low); font-weight: 700;">❌ API Error</span>`;
+          statusHtml = `<span style="color: var(--severity-low); font-weight: 700;" title="${dorkEscape(r.details)}">❌ Error</span>`;
+        } else if (r.status === 'Skipped') {
+          statusHtml = `<span style="color: var(--text-muted); font-weight: 700;">⏭️ Skipped</span>`;
         } else {
           const targetQuery = encodeURIComponent(r.query);
           statusHtml = `<button class="btn btn-secondary btn-sm" style="padding: 4px 8px; font-size: 0.75rem; width: auto;" onclick="window.open('https://www.google.com/search?q=${targetQuery}', '_blank')">Launch Search</button>`;
         }
 
         tr.innerHTML = `
-          <td style="font-weight: 600; color: #fff;">${r.title}</td>
-          <td><span style="font-size: 0.85rem; color: var(--text-secondary);">${r.category}</span></td>
-          <td><span class="severity-badge ${r.severity.toLowerCase()}">${r.severity}</span></td>
+          <td style="font-weight: 600; color: #fff;" title="${dorkEscape(r.query || '')}">${dorkEscape(r.title)}</td>
+          <td><span style="font-size: 0.85rem; color: var(--text-secondary);">${dorkEscape(r.category)}</span></td>
+          <td><span class="severity-badge ${dorkEscape(String(r.severity).toLowerCase())}">${dorkEscape(r.severity)}</span></td>
           <td>${statusHtml}</td>
         `;
         tbody.appendChild(tr);
@@ -3513,11 +4853,56 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       if (dDesc) {
+          const template = fullLib.find(d => d.id === r.id) || {};
+          const description = r.description || template.description || '';
+          let html = `<strong>Description:</strong> ${dorkEscape(description) || 'No further description details.'}`;
+
           if (r.details) {
-            dDesc.innerHTML = `<strong>Description:</strong> ${r.description || ''}<br><br><strong>Scan Output:</strong><br>${r.details}`;
-          } else {
-            dDesc.innerHTML = r.description || 'No further description details.';
+            html += `<br><br><strong>Scan Output:</strong><br>${dorkEscape(r.details)}`;
           }
+          if (typeof r.score === 'number' && r.score > 0) {
+            html += `<br><br><strong>Template Risk Score:</strong> ${r.score}/100`;
+          }
+
+          const findings = Array.isArray(r.findings) ? r.findings : [];
+          if (findings.length) {
+            html += '<br><br><strong>Evidence:</strong><ul style="margin: 8px 0 0 16px; padding: 0;">';
+            findings.forEach(f => {
+              const signals = (f.signals || []).length
+                ? ` <span style="color: var(--severity-high); font-size: 0.75rem;">[${dorkEscape(f.signals.join(', '))}]</span>`
+                : '';
+              const meta = `${f.host || ''}${f.filetype ? ` • .${f.filetype}` : ''}${f.foreign ? ' • off-domain' : ''}`;
+              const content = f.content || null;
+              let contentHtml = '';
+              if (content) {
+                const statusLine = content.ok
+                  ? `Body read • HTTP ${content.status ?? '?'} • ${content.bytes} bytes${content.contentType ? ` • ${content.contentType}` : ''}`
+                  : `Body fetch failed${content.error ? `: ${content.error}` : ''}`;
+                const parts = [`<div style="font-size: 0.8rem; color: var(--severity-critical);">${dorkEscape(statusLine)}</div>`];
+                if ((content.keywords || []).length) {
+                  parts.push(`<div style="font-size: 0.8rem; color: var(--severity-critical);">Keywords in body: ${dorkEscape(content.keywords.join(', '))}</div>`);
+                }
+                if ((content.signals || []).length) {
+                  parts.push(`<div style="font-size: 0.8rem; color: var(--severity-high);">Exploit signals in body: ${dorkEscape(content.signals.join(', '))}</div>`);
+                }
+                (content.evidence || []).slice(0, 3).forEach(excerpt => {
+                  parts.push(
+                    `<div style="font-size: 0.78rem; color: var(--text-secondary); font-family: var(--font-family-mono); white-space: pre-wrap; word-break: break-all; background: rgba(0,0,0,0.2); padding: 4px 6px; border-radius: 4px; margin-top: 4px;">… ${dorkEscape(excerpt)} …</div>`
+                  );
+                });
+                contentHtml = parts.join('');
+              }
+              html += `<li style="margin-bottom: 10px;">`
+                + `<a href="${dorkEscape(f.url)}" target="_blank" rel="noopener" style="color: var(--accent-primary); word-break: break-all;">${dorkEscape(f.title || f.url)}</a>${signals}`
+                + `<div style="font-size: 0.8rem; color: var(--text-muted); word-break: break-all;">${dorkEscape(meta)}</div>`
+                + (f.snippet ? `<div style="font-size: 0.8rem; color: var(--text-secondary);">${dorkEscape(f.snippet)}</div>` : '')
+                + contentHtml
+                + `</li>`;
+            });
+            html += '</ul>';
+          }
+
+          dDesc.innerHTML = html;
       }
 
       if (dQuery) dQuery.innerText = query;
@@ -3622,14 +5007,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
       let content = '';
       let filename = `autodork_report_${dorkAppState.targetDomain || 'export'}`;
+      const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 
       if (format === 'json') {
-        content = JSON.stringify(dorkAppState.scanResults, null, 2);
+        content = JSON.stringify({
+          target: dorkAppState.targetDomain,
+          exportedAt: new Date().toISOString(),
+          totals: dorkAppState.report ? dorkAppState.report.totals : null,
+          severity: dorkAppState.report ? dorkAppState.report.severity : null,
+          hosts: dorkAppState.report ? dorkAppState.report.hosts : null,
+          results: dorkAppState.scanResults
+        }, null, 2);
         filename += '.json';
       } else if (format === 'csv') {
-        let csvRows = ['Module,Category,Severity,Status,Query'];
+        const csvRows = ['Module,Category,Severity,Status,Hits,Score,Hosts,Evidence,Query'];
         dorkAppState.scanResults.forEach(r => {
-          csvRows.push(`"${r.title}","${r.category}","${r.severity}","${r.status}","${r.query.replace(/"/g, '""')}"`);
+          const hosts = [...new Set((r.findings || []).map(f => f.host).filter(Boolean))].join(' ');
+          const evidence = (r.findings || []).map(f => f.url).join(' ');
+          csvRows.push([
+            r.title, r.category, r.severity, r.status,
+            r.resultsCount ?? 0, r.score ?? '', hosts, evidence, r.query
+          ].map(csvCell).join(','));
         });
         content = csvRows.join('\n');
         filename += '.csv';
@@ -3645,728 +5043,16 @@ document.addEventListener('DOMContentLoaded', () => {
       document.body.removeChild(link);
     };
 
-    // ═══════════════════════════════════════════════════════════════
-    // PORTBEACON — Stealth Scanner Controller
-    // ═══════════════════════════════════════════════════════════════
-
-    let beaconState = {
-      isScanning: false,
-      target: '127.0.0.1',
-      portsStr: '21-1000',
-      delayMs: 200,
-      activeProfile: 'stealthy',
-      poller: null,
-      radarAngle: 0,
-      radarAnimationId: null
-    };
-
-    // Radar Canvas Drawing Setup
-    const radarCanvas = document.getElementById('radarSweep');
-    let radarCtx = null;
-    if (radarCanvas) {
-      radarCtx = radarCanvas.getContext('2d');
-    }
-
-    function drawRadar() {
-      if (!radarCtx || !radarCanvas) return;
-      const w = radarCanvas.width;
-      const h = radarCanvas.height;
-      const cx = w / 2;
-      const cy = h / 2;
-      const r = w / 2 - 10;
-
-      radarCtx.clearRect(0, 0, w, h);
-
-      // Draw radar background circles
-      radarCtx.strokeStyle = 'rgba(16, 185, 129, 0.1)';
-      radarCtx.lineWidth = 1;
-      
-      // Concentric circles
-      for (let i = 1; i <= 3; i++) {
-        radarCtx.beginPath();
-        radarCtx.arc(cx, cy, (r / 3) * i, 0, Math.PI * 2);
-        radarCtx.stroke();
-      }
-
-      // Crosshairs
-      radarCtx.beginPath();
-      radarCtx.moveTo(cx - r, cy);
-      radarCtx.lineTo(cx + r, cy);
-      radarCtx.moveTo(cx, cy - r);
-      radarCtx.lineTo(cx, cy + r);
-      radarCtx.stroke();
-
-      if (beaconState.isScanning) {
-        // Draw sweeping sector gradient
-        radarCtx.save();
-        radarCtx.translate(cx, cy);
-        radarCtx.rotate(beaconState.radarAngle);
-        
-        let grad = radarCtx.createRadialGradient(0, 0, 0, 0, 0, r);
-        grad.addColorStop(0, 'rgba(16, 185, 129, 0.3)');
-        grad.addColorStop(1, 'rgba(16, 185, 129, 0)');
-        
-        radarCtx.fillStyle = grad;
-        radarCtx.beginPath();
-        radarCtx.moveTo(0, 0);
-        radarCtx.arc(0, 0, r, -Math.PI / 4, 0);
-        radarCtx.lineTo(0, 0);
-        radarCtx.fill();
-        radarCtx.restore();
-
-        // Increment angle
-        beaconState.radarAngle += 0.04;
-        if (beaconState.radarAngle >= Math.PI * 2) {
-          beaconState.radarAngle = 0;
-        }
-
-        beaconState.radarAnimationId = requestAnimationFrame(drawRadar);
-      } else {
-        // Static sweep line representing standby
-        radarCtx.strokeStyle = 'rgba(16, 185, 129, 0.2)';
-        radarCtx.beginPath();
-        radarCtx.moveTo(cx, cy);
-        radarCtx.lineTo(cx + r * Math.cos(Math.PI / 4), cy + r * Math.sin(Math.PI / 4));
-        radarCtx.stroke();
-        
-        if (beaconState.radarAnimationId) {
-          cancelAnimationFrame(beaconState.radarAnimationId);
-          beaconState.radarAnimationId = null;
-        }
-      }
-    }
-
-    // Initialize Radar view on load
-    drawRadar();
-
-    window.selectScanProfile = function(profileName, delay) {
-      beaconState.activeProfile = profileName;
-      beaconState.delayMs = delay;
-
-      document.querySelectorAll('.scan-profile-selector .profile-card').forEach(card => {
-        card.classList.remove('active');
-      });
-      const activeCard = document.getElementById(`profile-${profileName}`);
-      if (activeCard) activeCard.classList.add('active');
-    };
-
-    window.togglePortScan = async function() {
-      if (beaconState.isScanning) {
-        // Stop scan
-        await fetch('/api/portbeacon/stop', { method: 'POST' });
-        stopBeaconUI();
-        showToast("Recon scan stopped.", '🛑');
-        return;
-      }
-
-      const targetVal = document.getElementById('beacon-target')?.value.trim() || '';
-      const portsVal = document.getElementById('beacon-ports')?.value.trim() || '';
-      if (!targetVal) {
-        showToast("Please enter a target host address.", '⚠️');
-        return;
-      }
-
-      beaconState.target = targetVal;
-      beaconState.portsStr = portsVal;
-      
-      const res = await fetch('/api/portbeacon/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: targetVal, ports: portsVal, delay: beaconState.delayMs })
-      });
-      const data = await res.json();
-
-      if (data.success) {
-        // Start Scan UI state
-        beaconState.isScanning = true;
-        document.getElementById('btn-beacon-toggle').innerText = '🛑 Stop Scan';
-        document.getElementById('btn-beacon-toggle').className = 'btn btn-secondary';
-        document.getElementById('radar-status-text').textContent = 'SWEEP ACTIVE';
-        document.getElementById('radar-status-text').style.color = 'var(--accent-success)';
-        
-        // Start Canvas drawing and poll status
-        drawRadar();
-        beaconState.poller = setInterval(pollBeaconStatus, 2000);
-        pollBeaconStatus();
-        showToast("Stealth scan sweep initiated.", '📡');
-      } else {
-        showToast("Failed to start scan.", '❌');
-      }
-    };
-
-    function stopBeaconUI() {
-      beaconState.isScanning = false;
-      document.getElementById('btn-beacon-toggle').innerText = '🚀 Start Scan';
-      document.getElementById('btn-beacon-toggle').className = 'btn btn-primary';
-      document.getElementById('radar-status-text').textContent = 'SYSTEM STANDBY';
-      document.getElementById('radar-status-text').style.color = 'var(--text-muted)';
-      
-      if (beaconState.poller) {
-        clearInterval(beaconState.poller);
-        beaconState.poller = null;
-      }
-      drawRadar();
-    }
-
-    async function pollBeaconStatus() {
-      try {
-        const res = await fetch('/api/portbeacon/status');
-        const data = await res.json();
-
-        if (!data.is_running && beaconState.isScanning) {
-          stopBeaconUI();
-          showToast("Scan sweep completed successfully.", '✅');
-        }
-
-        // Render target and current port mapping status
-        if (data.is_running) {
-          document.getElementById('radar-status-text').textContent = `SCANNING PORT: ${data.current_port || '...'}`;
-        }
-
-        // Populate open ports table
-        const tbody = document.getElementById('beacon-tbody');
-        if (tbody) {
-          const ports = Object.keys(data.open_ports);
-          if (ports.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:var(--text-muted);">Scanning... No open ports identified yet.</td></tr>`;
-          } else {
-            tbody.innerHTML = '';
-            ports.forEach(port => {
-              const tr = document.createElement('tr');
-              tr.innerHTML = `
-                <td style="font-weight:700; color:#fff;">${port}</td>
-                <td><span style="color:var(--accent-success); font-weight:700;">OPEN</span></td>
-                <td class="code" style="font-size:0.8rem; color:var(--text-muted);">${data.open_ports[port]}</td>
-              `;
-              tbody.appendChild(tr);
-            });
-          }
-        }
-
-        // Draw and update active nodes grid mapping
-        const gridMap = document.getElementById('beacon-grid-map');
-        if (gridMap && data.total_ports > 0) {
-          gridMap.innerHTML = '';
-          
-          // Generate node list (cap display range at 200 nodes for DOM performance)
-          const totalNodes = Math.min(200, data.total_ports);
-          const step = Math.ceil(data.total_ports / totalNodes);
-
-          for (let i = 0; i < totalNodes; i++) {
-            const portIndex = i * step;
-            if (portIndex >= data.total_ports) break;
-            
-            const portNumber = data.ports ? data.ports[portIndex] : 0;
-            const node = document.createElement('div');
-            node.className = 'port-node';
-            node.textContent = portNumber;
-            node.title = `Port: ${portNumber}`;
-
-            if (data.open_ports && data.open_ports[portNumber]) {
-              node.className = 'port-node open';
-            } else if (data.is_running && data.current_port === portNumber) {
-              node.className = 'port-node scanning';
-            }
-
-            gridMap.appendChild(node);
-          }
-        }
-      } catch (err) {
-        console.error("Failed to poll PortBeacon status:", err);
-      }
-    }
-
     // ── Keyboard Shortcut: ESC → Home ──
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') navigateTo('home');
     });
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // DASHBOARD MODULE
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    let dashPoll = null;
-
-    async function pollDashboard() {
-        try {
-            // Fetch rego status, proxy zones, CSV preview, PPSR results, and checkout status
-            const [regoRes, proxyRes, csvRes, ppsrRes, checkoutRes] = await Promise.all([
-                fetch('/api/rego/status').then(r => r.json()),
-                fetch('/api/proxy/zones').then(r => r.json()),
-                fetch('/api/rego/csv-preview?lines=30').then(r => r.json()),
-                fetch('/api/ppsr/results').then(r => r.json()),
-                fetch('/api/checkout/status').then(r => r.json())
-            ]);
-
-            // Worker stats
-            const el = (id) => document.getElementById(id);
-            if (el('dash-plates')) el('dash-plates').textContent = regoRes.plates_checked || 0;
-            if (el('dash-hits')) el('dash-hits').textContent = regoRes.hits_count || 0;
-            if (el('dash-rate')) el('dash-rate').textContent = (regoRes.rate_per_min || 0) + '/min';
-            if (el('dash-latency')) el('dash-latency').textContent = (regoRes.avg_latency || 0).toFixed(1) + 's';
-            if (el('dash-delay')) el('dash-delay').textContent = parseFloat(regoRes.current_delay || 3).toFixed(1) + 's';
-            if (el('dash-pending')) el('dash-pending').textContent = regoRes.pending_queue_size || 0;
-
-            // Progress bar
-            const pct = Math.min(100, ((regoRes.plates_checked || 0) / 10000) * 100);
-            if (el('dash-progress-bar')) el('dash-progress-bar').style.width = pct + '%';
-            if (el('dash-eta')) {
-                const eta = regoRes.eta_seconds || 0;
-                if (eta > 0 && regoRes.is_running) {
-                    const m = Math.floor(eta / 60);
-                    const s = Math.floor(eta % 60);
-                    el('dash-eta').textContent = 'ETA: ' + m + 'm ' + s + 's';
-                } else if (regoRes.plates_checked > 0) {
-                    el('dash-eta').textContent = 'ETA: Done';
-                } else {
-                    el('dash-eta').textContent = 'ETA: —';
-                }
-            }
-
-            // Workers table
-            const workersBody = el('dash-workers-body');
-            if (workersBody) {
-                const workers = regoRes.workers || {};
-                const entries = Object.entries(workers);
-                if (entries.length === 0) {
-                    workersBody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:20px; color:var(--text-muted);">No active workers.</td></tr>';
-                } else {
-                    workersBody.innerHTML = entries.map(([id, w]) => {
-                        const statusColor = (w.status || '').includes('HIT') ? 'color:var(--accent-success); font-weight:700;' :
-                            (w.status || '').includes('Error') ? 'color:#ff5e62;' : 'color:var(--text-secondary);';
-                        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
-                            <td style="padding:8px 16px; color:var(--text-muted);">W${id}</td>
-                            <td style="padding:8px 16px; color:var(--accent-primary); font-family:var(--font-family-mono);">${w.plate || '—'}</td>
-                            <td style="padding:8px 16px; ${statusColor}">${w.status || 'Idle'}</td>
-                            <td style="padding:8px 16px; color:var(--text-muted);">${w.checked || 0}</td>
-                        </tr>`;
-                    }).join('');
-                }
-            }
-
-            // Proxy health grid
-            const proxyGrid = el('dash-proxy-grid');
-            const proxyConfigured = el('dash-proxy-configured');
-            const proxyToggle = el('dash-proxy-toggle');
-
-            if (proxyConfigured) {
-                proxyConfigured.textContent = proxyRes.configured ? 'Credentials: ✓' : 'Credentials: ✗ (set BRIGHTDATA_USER/PASS)';
-                proxyConfigured.style.color = proxyRes.configured ? 'var(--accent-success)' : '#ff5e62';
-            }
-            if (proxyToggle) {
-                proxyToggle.checked = proxyRes.enabled || false;
-                proxyToggle.onchange = async function() {
-                    try {
-                        await fetch('/api/proxy/toggle', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ enabled: proxyToggle.checked })
-                        });
-                        showToast(proxyToggle.checked ? 'Proxy enabled' : 'Proxy disabled', '🌐');
-                    } catch (e) {
-                        showToast('Failed to toggle proxy', '⚠️');
-                    }
-                };
-            }
-
-            if (proxyGrid) {
-                const zones = proxyRes.zones || [];
-                if (zones.length === 0) {
-                    proxyGrid.innerHTML = '<div style="padding:16px; text-align:center; color:var(--text-muted);">No proxy zones.</div>';
-                } else {
-                    proxyGrid.innerHTML = zones.map(z => {
-                        const statusColor = z.healthy ? 'var(--accent-success)' : '#ff5e62';
-                        const statusText = z.healthy ? 'Healthy' : 'Unhealthy';
-                        const latencyText = z.latency > 0 ? z.latency + 'ms' : '—';
-                        const lastChecked = z.lastChecked > 0 ? new Date(z.lastChecked).toLocaleTimeString() : 'Never';
-                        return `<div style="padding:14px; background:rgba(0,0,0,0.2); border:1px solid ${z.healthy ? 'var(--border-glow)' : 'rgba(255,94,98,0.3)'}; border-radius:10px;">
-                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                                <span style="font-size:0.9rem; font-weight:600; color:var(--text-main);">${z.label}</span>
-                                <span style="font-size:0.75rem; color:${statusColor};">● ${statusText}</span>
-                            </div>
-                            <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:4px;">Zone: ${z.id.toUpperCase()} (${z.country})</div>
-                            <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:4px;">Latency: <span style="color:var(--accent-primary);">${latencyText}</span></div>
-                            <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:8px;">Checked: ${lastChecked}</div>
-                            <button class="btn-secondary dash-proxy-test" data-zone="${z.id}" style="width:100%; padding:5px 10px; font-size:0.78rem;">Test Zone</button>
-                        </div>`;
-                    }).join('');
-
-                    // Wire test buttons
-                    document.querySelectorAll('.dash-proxy-test').forEach(btn => {
-                        btn.onclick = async function() {
-                            const zoneId = this.getAttribute('data-zone');
-                            this.textContent = 'Testing...';
-                            this.disabled = true;
-                            try {
-                                const res = await fetch('/api/proxy/test', {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ zoneId })
-                                });
-                                const data = await res.json();
-                                if (data.healthy) {
-                                    showToast(`${zoneId.toUpperCase()}: Healthy (${data.latency}ms) — ${data.geo?.country || '?'}`, '✅');
-                                } else {
-                                    showToast(`${zoneId.toUpperCase()}: Failed — ${data.error || 'unknown'}`, '❌');
-                                }
-                                pollDashboard(); // Refresh grid
-                            } catch (e) {
-                                showToast('Proxy test failed: ' + e.message, '⚠️');
-                            }
-                            this.textContent = 'Test Zone';
-                            this.disabled = false;
-                        };
-                    });
-                }
-            }
-
-            // Test All button
-            const testAllBtn = el('dash-proxy-test-all');
-            if (testAllBtn) {
-                testAllBtn.onclick = async function() {
-                    const zones = proxyRes.zones || [];
-                    this.textContent = 'Testing...';
-                    this.disabled = true;
-                    for (const z of zones) {
-                        try {
-                            const res = await fetch('/api/proxy/test', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ zoneId: z.id })
-                            });
-                            const data = await res.json();
-                            if (data.healthy) {
-                                showToast(`${z.id.toUpperCase()}: ${data.latency}ms — ${data.geo?.country || '?'}`, '✅');
-                            } else {
-                                showToast(`${z.id.toUpperCase()}: Failed`, '❌');
-                            }
-                        } catch (e) {
-                            showToast(`${z.id.toUpperCase()}: Error`, '⚠️');
-                        }
-                    }
-                    pollDashboard();
-                    this.textContent = 'Test All';
-                    this.disabled = false;
-                };
-            }
-
-            // CSV preview
-            const csvBody = el('dash-csv-body');
-            const csvTotal = el('dash-csv-total');
-            if (csvBody) {
-                const rows = csvRes.rows || [];
-                if (csvTotal) csvTotal.textContent = (csvRes.total || 0) + ' total rows';
-                if (rows.length === 0) {
-                    csvBody.innerHTML = '<tr><td colspan="3" style="text-align:center; padding:20px; color:var(--text-muted);">No data.</td></tr>';
-                } else {
-                    csvBody.innerHTML = rows.reverse().map(r => {
-                        const statusColor = (r.status || '').includes('Found') ? 'color:var(--accent-success); font-weight:600;' :
-                            (r.status || '').includes('Error') ? 'color:#ff5e62;' : 'color:var(--text-muted);';
-                        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.03);">
-                            <td style="padding:6px 14px; color:var(--text-muted);">${r.timestamp || ''}</td>
-                            <td style="padding:6px 14px; color:var(--accent-primary);">${r.plate || ''}</td>
-                            <td style="padding:6px 14px; ${statusColor}">${r.status || ''}</td>
-                        </tr>`;
-                    }).join('');
-                }
-            }
-
-            // PPSR Results
-            const ppsrBody = el('dash-ppsr-body');
-            const ppsrTotal = el('dash-ppsr-total');
-            if (ppsrBody) {
-                const ppsrResults = Array.isArray(ppsrRes) ? ppsrRes : [];
-                if (ppsrTotal) ppsrTotal.textContent = ppsrResults.length + ' results';
-                if (ppsrResults.length === 0) {
-                    ppsrBody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:20px; color:var(--text-muted);">No PPSR results.</td></tr>';
-                } else {
-                    const recent = ppsrResults.slice(-20).reverse();
-                    ppsrBody.innerHTML = recent.map(r => {
-                        const isLive = r.success;
-                        const statusColor = isLive ? 'color:var(--accent-success); font-weight:700;' : 'color:#ff5e62;';
-                        const statusText = isLive ? 'LIVE' : 'DEAD';
-                        const cardDisplay = r.card_number ? `****${String(r.card_number).slice(-4)}` : '—';
-                        const flags = [];
-                        if (r.interests) flags.push('Interests');
-                        if (r.stolen) flags.push('Stolen');
-                        if (r.written_off) flags.push('Written Off');
-                        const flagsDisplay = flags.length > 0
-                            ? flags.map(f => `<span style="color:#ffa500; font-size:0.75rem;">${f}</span>`).join(' ')
-                            : '<span style="color:var(--text-muted); font-size:0.75rem;">—</span>';
-                        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.03);">
-                            <td style="padding:6px 14px; color:var(--accent-primary);">${r.vin || '—'}</td>
-                            <td style="padding:6px 14px; color:var(--text-secondary);">${cardDisplay}</td>
-                            <td style="padding:6px 14px; ${statusColor}">${statusText}</td>
-                            <td style="padding:6px 14px;">${flagsDisplay}</td>
-                        </tr>`;
-                    }).join('');
-                }
-            }
-
-            // WA Checkout Results
-            const checkoutBody = el('dash-checkout-body');
-            const checkoutTotal = el('dash-checkout-total');
-            const checkoutRemaining = el('dash-checkout-remaining');
-            if (checkoutBody) {
-                const checkoutResults = (checkoutRes.results || []).filter(r => {
-                    const s = String(r.status || '').toUpperCase().replace(/\s+/g, '_');
-                    return s === 'SUCCESS' || s === 'FAILED' || s === 'SUBMIT_NOT_CONFIRMED';
-                });
-                if (checkoutTotal) checkoutTotal.textContent = checkoutResults.length + ' results';
-                if (checkoutRemaining) checkoutRemaining.textContent = (checkoutRes.remaining_plates || 0) + ' in queue';
-                if (checkoutResults.length === 0) {
-                    checkoutBody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:var(--text-muted);">No checkout results.</td></tr>';
-                } else {
-                    const recent = checkoutResults.slice(-20).reverse();
-                    checkoutBody.innerHTML = recent.map(r => {
-                        const status = r.status || '—';
-                        const statusColor = status === 'SUCCESS'
-                            ? 'color:var(--accent-success); font-weight:600;'
-                            : status === 'FAILED' || status === 'SUBMIT_NOT_CONFIRMED'
-                            ? 'color:#ff5e62;'
-                            : 'color:var(--text-muted);';
-                        const cardDisplay = r.card_last4 ? `****${r.card_last4}` : '—';
-                        let timeStr = '—';
-                        try {
-                            const d = new Date(r.timestamp);
-                            if (!isNaN(d.getTime())) timeStr = d.toLocaleTimeString();
-                        } catch {}
-                        const retestBtn = buildCheckoutRetestButton(r);
-                        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.03);">
-                            <td style="padding:6px 14px; color:var(--accent-primary);">${r.plate || '—'}</td>
-                            <td style="padding:6px 14px; ${statusColor}">${status}</td>
-                            <td style="padding:6px 14px; color:var(--text-secondary);">${cardDisplay}</td>
-                            <td style="padding:6px 14px; color:var(--text-muted); font-size:0.75rem;">${timeStr}</td>
-                            <td style="padding:6px 14px; white-space:nowrap;">${retestBtn || '—'}</td>
-                        </tr>`;
-                    }).join('');
-                    bindCheckoutRetestButtons(checkoutBody);
-                }
-            }
-
-        } catch (err) {
-            console.error('Dashboard poll error:', err);
-        }
-    }
-
-    // CSV refresh button
-    const csvRefreshBtn = document.getElementById('dash-csv-refresh');
-    if (csvRefreshBtn) {
-        csvRefreshBtn.onclick = () => pollDashboard();
-    }
-
-    // Start/stop dashboard polling based on navigation
-    const origNavigateTo = navigateTo;
-    navigateTo = function(target) {
-        origNavigateTo(target);
-        if (target === 'mod-dashboard') {
-            pollDashboard();
-            if (!dashPoll) dashPoll = setInterval(pollDashboard, 5000);
-        } else {
-            if (dashPoll) { clearInterval(dashPoll); dashPoll = null; }
-        }
-    };
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // FULL PAYMENT FLOW (scan → checkout → bridge → bpoint → ppsr)
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    let flowPoll = null;
-    const FLOW_STAGE_ORDER = ['scan', 'checkout', 'bridge', 'bpoint', 'ppsr', 'complete'];
-
-    function collectFlowConfigFromUi() {
-        return {
-            stages: {
-                scan: !!document.getElementById('flow-stage-scan')?.checked,
-                checkout: !!document.getElementById('flow-stage-checkout')?.checked,
-                bpoint: !!document.getElementById('flow-stage-bpoint')?.checked,
-                ppsr: !!document.getElementById('flow-stage-ppsr')?.checked,
-            },
-            term: parseInt(document.getElementById('flow-term')?.value || '12', 10),
-            headless: !!document.getElementById('flow-headless')?.checked,
-            regoWorkers: parseInt(document.getElementById('flow-workers')?.value || '3', 10),
-            maxHits: parseInt(document.getElementById('flow-max-hits')?.value || '3', 10),
-            startPlate: (document.getElementById('flow-start-plate')?.value || '').trim() || null,
-            plates: document.getElementById('flow-plates')?.value || '',
-            cards: document.getElementById('flow-cards')?.value || '',
-        };
-    }
-
-    function applyFlowConfigToUi(cfg) {
-        if (!cfg) return;
-        const s = cfg.stages || {};
-        const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
-        setChk('flow-stage-scan', s.scan !== false);
-        setChk('flow-stage-checkout', s.checkout !== false);
-        setChk('flow-stage-bpoint', s.bpoint !== false);
-        setChk('flow-stage-ppsr', s.ppsr !== false);
-        const term = document.getElementById('flow-term');
-        if (term && cfg.term) term.value = String(cfg.term);
-        const workers = document.getElementById('flow-workers');
-        if (workers && cfg.regoWorkers != null) workers.value = String(cfg.regoWorkers);
-        const maxHits = document.getElementById('flow-max-hits');
-        if (maxHits && cfg.maxHits != null) maxHits.value = String(cfg.maxHits);
-        const headless = document.getElementById('flow-headless');
-        if (headless && cfg.headless != null) headless.checked = !!cfg.headless;
-        const startPlate = document.getElementById('flow-start-plate');
-        if (startPlate && cfg.startPlate) startPlate.value = cfg.startPlate;
-    }
-
-    function renderPaymentFlowStatus(st) {
-        if (!st) return;
-        const c = st.counts || {};
-        const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-        setTxt('flow-count-hits', c.rego_hits ?? 0);
-        setTxt('flow-count-queue', c.plates_queued ?? 0);
-        setTxt('flow-count-ok', c.checkout_success ?? 0);
-        setTxt('flow-count-fail', c.checkout_failed ?? 0);
-        setTxt('flow-count-vault', c.vault_cards ?? 0);
-        setTxt('flow-count-ppsr', c.ppsr_dead_cards ?? 0);
-        setTxt('flow-message', st.message || '—');
-        setTxt('flow-stage-label', `stage: ${st.stage || 'idle'}${st.running ? ' · running' : ''}`);
-
-        const activeIdx = FLOW_STAGE_ORDER.indexOf(st.stage);
-        document.querySelectorAll('.flow-stage-chip').forEach((chip) => {
-            const stage = chip.getAttribute('data-stage');
-            chip.classList.remove('is-active', 'is-done', 'is-error');
-            const idx = FLOW_STAGE_ORDER.indexOf(stage);
-            if (st.stage === 'error' && stage === 'complete') {
-                chip.classList.add('is-error');
-            } else if (st.stage === stage) {
-                chip.classList.add(st.stage === 'error' || st.stage === 'stopped' ? 'is-error' : 'is-active');
-            } else if (activeIdx >= 0 && idx >= 0 && idx < activeIdx) {
-                chip.classList.add('is-done');
-            } else if (st.stage === 'complete' && stage !== 'complete') {
-                chip.classList.add('is-done');
-            } else if (st.stage === 'complete' && stage === 'complete') {
-                chip.classList.add('is-done');
-            }
-        });
-
-        const startBtn = document.getElementById('btn-flow-start');
-        const stopBtn = document.getElementById('btn-flow-stop');
-        if (startBtn) startBtn.disabled = !!st.running;
-        if (stopBtn) stopBtn.disabled = !st.running;
-
-        const logsEl = document.getElementById('flow-logs-body');
-        if (logsEl && Array.isArray(st.logs)) {
-            if (st.logs.length === 0) {
-                logsEl.innerHTML = '<div class="table-empty">No flow activity yet.</div>';
-            } else {
-                logsEl.innerHTML = st.logs.map((line) => {
-                    const esc = String(line).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                    return `<div>${esc}</div>`;
-                }).join('');
-                logsEl.scrollTop = logsEl.scrollHeight;
-            }
-        }
-    }
-
-    async function pollPaymentFlow() {
-        try {
-            const res = await fetch('/api/payment-flow/status');
-            if (!res.ok) return;
-            const st = await res.json();
-            renderPaymentFlowStatus(st);
-        } catch (e) {
-            console.warn('payment-flow poll failed', e);
-        }
-    }
-
-    // Load saved config once
-    fetch('/api/payment-flow/config').then(r => r.ok ? r.json() : null).then(cfg => {
-        if (cfg) applyFlowConfigToUi(cfg);
-    }).catch(() => {});
-
-    const btnFlowStart = document.getElementById('btn-flow-start');
-    if (btnFlowStart) {
-        btnFlowStart.addEventListener('click', async () => {
-            hapticHeavy();
-            const body = collectFlowConfigFromUi();
-            btnFlowStart.disabled = true;
-            try {
-                const res = await fetch('/api/payment-flow/start', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(body),
-                });
-                const data = await res.json();
-                renderPaymentFlowStatus(data);
-                if (!res.ok || data.success === false) {
-                    showToast(data.last_error || data.message || 'Failed to start flow', '⚠️');
-                } else {
-                    showToast('Full payment flow started', '🔗');
-                    if (!flowPoll) flowPoll = setInterval(pollPaymentFlow, 2500);
-                }
-            } catch (e) {
-                showToast('Start failed: ' + (e.message || e), '❌');
-            } finally {
-                btnFlowStart.disabled = false;
-            }
-        });
-    }
-
-    const btnFlowStop = document.getElementById('btn-flow-stop');
-    if (btnFlowStop) {
-        btnFlowStop.addEventListener('click', async () => {
-            haptic();
-            try {
-                const res = await fetch('/api/payment-flow/stop', { method: 'POST' });
-                const data = await res.json();
-                renderPaymentFlowStatus(data);
-                showToast('Flow stopped', '⏹');
-            } catch (e) {
-                showToast('Stop failed', '❌');
-            }
-        });
-    }
-
-    const flowPlatesInput = document.getElementById('flow-plates');
-    if (flowPlatesInput) {
-        flowPlatesInput.addEventListener('paste', (e) => {
-            const pasted = (e.clipboardData || window.clipboardData)?.getData('text') || '';
-            const plates = extractPlatesFromText(pasted);
-            if (plates.length > 0) {
-                e.preventDefault();
-                const existing = extractPlatesFromText(flowPlatesInput.value);
-                const combined = [...new Set([...existing, ...plates])];
-                flowPlatesInput.value = combined.join('\n');
-                showToast(`Extracted ${plates.length} flow plate(s) (total ${combined.length})`, '🚗', 2000);
-            }
-        });
-    }
-
-    const flowCardsInput = document.getElementById('flow-cards');
-    if (flowCardsInput) {
-        flowCardsInput.addEventListener('paste', () => {
-            setTimeout(() => {
-                const cards = extractCardsFromText(flowCardsInput.value);
-                if (cards.length > 0) {
-                    flowCardsInput.value = cards.map(c => `${c.cardholder_name}|${c.card_number}|${c.expiry_month}|${c.expiry_year}|${c.cvv}`).join('\n');
-                    showToast(`Extracted ${cards.length} flow card(s)`, '💳', 2000);
-                }
-            }, 0);
-        });
-    }
-
-    const flowStartPlateInput = document.getElementById('flow-start-plate');
-    if (flowStartPlateInput) {
-        flowStartPlateInput.addEventListener('paste', (e) => {
-            const pasted = (e.clipboardData || window.clipboardData)?.getData('text') || '';
-            const plates = extractPlatesFromText(pasted);
-            if (plates.length > 0) {
-                e.preventDefault();
-                flowStartPlateInput.value = plates[0];
-                showToast(`Extracted flow start plate ${plates[0]}`, '🚗', 1500);
-            }
-        });
-    }
-
-    // ═══════════════════════════════════════════════════════════════════════════
     // TOP 5 DIRECT CHECKOUTS CONTROLLER
     // ═══════════════════════════════════════════════════════════════════════════
 
-    let directSelectedTarget = 'all';
+    let directSelectedTarget = 'payadvantage';
     let directIsRunning = false;
     let directShouldStop = false;
     let directExecutionResults = [];
@@ -4418,12 +5104,57 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (directCardsInput) {
+        // Auto-pipe any pasted/typed card text into Name|cc|mm|yy|cvv — same
+        // behaviour as the Checkout module's Auto-Pipe & Name.
+        function autoPipeDirectInput(sourceText) {
+            const textToParse = sourceText !== undefined ? sourceText : directCardsInput.value;
+            if (!textToParse || !textToParse.trim()) return 0;
+            const cards = extractCardsFromText(textToParse);
+            if (cards.length > 0) {
+                directCardsInput.value = cards.map(c => formatCardToPipe(c)).join('\n');
+                parseDirectCardsQueue();
+                showToast(`Auto-piped ${cards.length} card(s) with random names`, '💳', 2500);
+                haptic();
+                return cards.length;
+            }
+            return 0;
+        }
+
         directCardsInput.addEventListener('input', () => {
             parseDirectCardsQueue();
         });
-        directCardsInput.addEventListener('paste', () => {
-            setTimeout(parseDirectCardsQueue, 50);
+        directCardsInput.addEventListener('paste', (e) => {
+            const pastedText = (e.clipboardData || window.clipboardData)?.getData('text');
+            if (pastedText) {
+                const cards = extractCardsFromText(pastedText);
+                if (cards.length > 0) {
+                    e.preventDefault();
+                    const piped = cards.map(c => formatCardToPipe(c)).join('\n');
+                    applyPastedCards(directCardsInput, piped);
+                    parseDirectCardsQueue();
+                    showToast(`Piped ${cards.length} card(s) with random names`, '💳', 2500);
+                    haptic();
+                    return;
+                }
+            }
+            setTimeout(() => {
+                autoPipeDirectInput();
+            }, 20);
         });
+        directCardsInput.addEventListener('change', () => {
+            autoPipeDirectInput();
+        });
+
+        const btnDirectFormatCards = document.getElementById('btn-direct-format-cards');
+        if (btnDirectFormatCards) {
+            btnDirectFormatCards.addEventListener('click', () => {
+                haptic();
+                const count = autoPipeDirectInput();
+                if (!count) {
+                    showToast('No cards detected in text', '⚠️', 2000);
+                }
+            });
+        }
     }
 
     // Sample cards insertion
@@ -4513,11 +5244,62 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Batch Execution Runner (zero-lookup gateways prioritized)
-    const TARGET_ROTATION_POOL = ['tricare', 'stjohn', 'commbank', 'restoration', 'wa_dot'];
+    // Batch Execution Runner — Pay Advantage API only (other gateways removed)
+    const TARGET_ROTATION_POOL = ['payadvantage'];
     let targetRotationIndex = 0;
 
     async function runDirectCardCheck(card, targetId) {
+        // Alternate API channel — Pay Advantage payment_authorizations (no browser).
+        if (targetId === 'payadvantage') {
+            try {
+                const res = await fetch('/api/payadvantage/check-card', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ card }),
+                });
+
+                if (!res.ok) {
+                    const errJson = await res.json().catch(() => ({}));
+                    let errorMsg = errJson.details || errJson.error;
+                    if (!errorMsg) {
+                        if (res.status === 404) {
+                            errorMsg = 'Server restart needed (restart npm run dev in terminal)';
+                        } else if (res.status === 401) {
+                            errorMsg = 'Session expired — please refresh and log in';
+                        } else if (res.status === 400) {
+                            errorMsg = 'Pay Advantage credentials missing — set PAYADVANTAGE_USERNAME / PAYADVANTAGE_PASSWORD';
+                        } else {
+                            errorMsg = `Server error (HTTP ${res.status})`;
+                        }
+                    }
+                    return {
+                        success: false,
+                        outcome: 'ERROR',
+                        target: 'payadvantage',
+                        target_name: 'PAYADV',
+                        card_last4: card.card_number.slice(-4),
+                        card_number_masked: `•••• ${card.card_number.slice(-4)}`,
+                        details: errorMsg,
+                        duration: '—',
+                    };
+                }
+
+                const data = await res.json();
+                return data;
+            } catch (err) {
+                return {
+                    success: false,
+                    outcome: 'ERROR',
+                    target: 'payadvantage',
+                    target_name: 'PAYADV',
+                    card_last4: card.card_number.slice(-4),
+                    card_number_masked: `•••• ${card.card_number.slice(-4)}`,
+                    details: err.message || 'Network error',
+                    duration: '—',
+                };
+            }
+        }
+
         try {
             const res = await fetch('/api/direct-checkout/test-card', {
                 method: 'POST',
@@ -4700,13 +5482,187 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // ═══ PAYADV BATCH RUNNER — isolated server process ═══
+    const btnPayadvBatchStart = document.getElementById('btn-payadv-batch-start');
+    const btnPayadvBatchStop = document.getElementById('btn-payadv-batch-stop');
+    let payadvBatchPoll = null;
+
+    function renderPayadvBatchStatus(d) {
+        const statusEl = document.getElementById('payadv-batch-status');
+        const progressEl = document.getElementById('payadv-batch-progress');
+        const liveDeadEl = document.getElementById('payadv-batch-live-dead');
+        const barEl = document.getElementById('payadv-batch-progress-bar');
+        const logsEl = document.getElementById('payadv-batch-logs');
+        const running = !!d.is_running;
+        const completed = Number(d.completed ?? 0) || 0;
+        if (statusEl) {
+            statusEl.textContent = running ? 'Running' : (completed > 0 ? 'Finished' : 'Idle');
+            statusEl.className = 'stat-value ' + (running ? 'text-emerald' : (completed > 0 ? 'text-accent' : 'text-muted'));
+        }
+        if (progressEl) progressEl.textContent = `${completed} / ${Number(d.total ?? 0) || 0}`;
+        if (liveDeadEl) {
+            liveDeadEl.innerHTML = `<span style="color:#10b981;">${Number(d.approved ?? 0) || 0}</span> / <span style="color:#f43f5e;">${Number(d.declined ?? 0) || 0}</span>`;
+        }
+        if (barEl) {
+            const total = Number(d.total ?? 0) || 0;
+            barEl.style.width = (total > 0 ? Math.round((completed / total) * 100) : 0) + '%';
+        }
+        if (logsEl) {
+            if (Array.isArray(d.logs) && d.logs.length > 0) {
+                logsEl.textContent = d.logs.slice(-40).join('\n');
+                logsEl.scrollTop = logsEl.scrollHeight;
+            } else if (!running && completed === 0) {
+                logsEl.textContent = 'Waiting to start…';
+            }
+        }
+        if (btnPayadvBatchStart) btnPayadvBatchStart.disabled = running;
+        if (btnPayadvBatchStop) btnPayadvBatchStop.disabled = !running;
+    }
+
+    async function pollPayadvBatch() {
+        try {
+            const res = await fetch('/api/payadvantage/status');
+            const data = await res.json();
+            renderPayadvBatchStatus(data || {});
+        } catch { /* transient network error — next tick retries */ }
+    }
+
+    function startPayadvBatchPolling() {
+        pollPayadvBatch();
+        if (!payadvBatchPoll) payadvBatchPoll = setInterval(pollPayadvBatch, 2500);
+    }
+
+    function stopPayadvBatchPolling() {
+        if (payadvBatchPoll) { clearInterval(payadvBatchPoll); payadvBatchPoll = null; }
+    }
+
+    if (btnPayadvBatchStart) {
+        btnPayadvBatchStart.addEventListener('click', async () => {
+            haptic();
+            const cards = parseDirectCardsQueue();
+            try {
+                const res = await fetch('/api/payadvantage/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(cards.length > 0 ? { cards } : {}),
+                });
+                const data = await res.json();
+                if (data && data.success) {
+                    showToast(`PAYADV batch started${cards.length ? ` (${cards.length} cards)` : ' (existing queue)'}`, '🚀', 2500);
+                    startPayadvBatchPolling();
+                } else {
+                    showToast((data && data.error) || 'Failed to start PAYADV batch', '❌', 3000);
+                }
+            } catch {
+                showToast('Failed to start PAYADV batch', '❌', 2500);
+            }
+        });
+    }
+
+    if (btnPayadvBatchStop) {
+        btnPayadvBatchStop.addEventListener('click', async () => {
+            haptic();
+            try {
+                await fetch('/api/payadvantage/stop', { method: 'POST' });
+                showToast('PAYADV batch stopping…', '⏹', 2000);
+                setTimeout(pollPayadvBatch, 800);
+            } catch { /* status poll will catch up */ }
+        });
+    }
+
+    // ═══ RUN SELECTED — each checked module runs as its own isolated process ═══
+    // The selector bar is rendered in all three Payments module headers; checkbox
+    // and count state stay in sync across the copies.
+    function selectedRunModules() {
+        const selected = {};
+        document.querySelectorAll('.pa-module-select').forEach(cb => {
+            if (cb.checked) selected[cb.dataset.module] = true;
+        });
+        return selected;
+    }
+
+    document.querySelectorAll('.pa-module-select').forEach(cb => {
+        cb.addEventListener('change', () => {
+            document.querySelectorAll(`.pa-module-select[data-module="${cb.dataset.module}"]`).forEach(other => {
+                other.checked = cb.checked;
+            });
+        });
+    });
+
+    document.querySelectorAll('.pa-ppsr-count').forEach(inp => {
+        inp.addEventListener('input', () => {
+            document.querySelectorAll('.pa-ppsr-count').forEach(other => {
+                if (other !== inp) other.value = inp.value;
+            });
+        });
+    });
+
+    document.querySelectorAll('.pa-run-selected-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            hapticHeavy();
+            const selected = selectedRunModules();
+            const modules = Object.keys(selected);
+            if (modules.length === 0) {
+                showToast('Select at least one module to run', '⚠️', 2200);
+                return;
+            }
+
+            const feedback = btn.parentElement?.querySelector('.pa-run-feedback');
+            if (feedback) feedback.textContent = 'Starting…';
+            const results = [];
+
+            if (selected.ppsr) {
+                const count = Math.max(1, Math.min(50, parseInt(String(document.querySelector('.pa-ppsr-count')?.value || '5'), 10) || 5));
+                try {
+                    const res = await fetch('/api/control/start', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ processKey: 'ppsr', count }),
+                    });
+                    const d = await res.json();
+                    results.push(`PPSR ${d.success ? 'started' : (d.message || d.error || 'failed')}`);
+                } catch { results.push('PPSR network error'); }
+            }
+
+            if (selected.warego) {
+                try {
+                    const res = await fetch('/api/checkout/start', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({}),
+                    });
+                    const d = await res.json();
+                    results.push(`WAREGO ${d.success ? 'started' : (d.error || d.message || 'failed')}`);
+                } catch { results.push('WAREGO network error'); }
+            }
+
+            if (selected.payadv) {
+                const cards = (typeof parseDirectCardsQueue === 'function') ? parseDirectCardsQueue() : [];
+                try {
+                    const res = await fetch('/api/payadvantage/start', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(cards.length > 0 ? { cards } : {}),
+                    });
+                    const d = await res.json();
+                    results.push(`PAYADV ${d.success ? 'started' : (d.error || d.message || 'failed')}`);
+                } catch { results.push('PAYADV network error'); }
+            }
+
+            const line = results.join('  ·  ');
+            document.querySelectorAll('.pa-run-feedback').forEach(el => { el.textContent = line; });
+            showToast(line, '🚀', 4000);
+            // Refresh any visible module status immediately.
+            if (typeof pollPayadvBatch === 'function') pollPayadvBatch();
+        });
+    });
+
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
             if (checkoutPoll) { clearInterval(checkoutPoll); checkoutPoll = null; }
             if (regoPoll) { clearInterval(regoPoll); regoPoll = null; }
             if (bpointPoll) { clearInterval(bpointPoll); bpointPoll = null; }
-            if (flowPoll) { clearInterval(flowPoll); flowPoll = null; }
-            if (dashPoll) { clearInterval(dashPoll); dashPoll = null; }
+            if (payadvBatchPoll) { clearInterval(payadvBatchPoll); payadvBatchPoll = null; }
             if (syslogsInterval) { clearInterval(syslogsInterval); syslogsInterval = null; }
             return;
         }
@@ -4716,5 +5672,146 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (typeof checkPpsrMaintenance === 'function') {
         checkPpsrMaintenance();
+    }
+
+    // ── BIN CHECK MODULE ──
+    // Resolve BINs (first 6-8 digits) against the known-BIN database.
+    // Full PANs are never stored server-side; only the BIN prefix is cached.
+    let binCheckInitialized = false;
+    let binCheckLastResults = [];
+
+    function escapeHtml(s) {
+        return String(s ?? '')
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function initBinCheckModuleOnce() {
+        if (binCheckInitialized) return;
+        binCheckInitialized = true;
+        const inputEl = document.getElementById('bin-check-input');
+        const runBtn = document.getElementById('btn-bin-check-run');
+        const sampleBtn = document.getElementById('btn-bin-check-sample');
+        const clearBtn = document.getElementById('btn-bin-check-clear');
+        const exportBtn = document.getElementById('btn-bin-check-export');
+        const resultsBody = document.getElementById('bin-check-results-body');
+        const countEl = document.getElementById('bin-check-count');
+        const uniqueEl = document.getElementById('bin-check-unique-count');
+        const unknownEl = document.getElementById('bin-check-unknown-count');
+        const errEl = document.getElementById('error-bin-check');
+        if (!inputEl || !runBtn || !resultsBody) return;
+
+        function setStatus(msg, isError) {
+            if (!errEl) return;
+            errEl.textContent = msg || '';
+            errEl.style.color = isError ? 'var(--rose, #e11d48)' : 'var(--text-muted)';
+        }
+
+        const SAMPLE = [
+            'John Doe|4564790011995921|03|27|157',
+            '5425 2334 3010 9903|12|28|123',
+            '4012001037141111',
+            '4242424242424242',
+            '371449635398431',
+            '408888'
+        ].join('\n');
+
+        function renderResults(results) {
+            if (!results || !results.length) {
+                resultsBody.innerHTML = '<tr><td colspan="8" class="table-empty">No results.</td></tr>';
+                return;
+            }
+            const uniqueBins = new Set(results.map(r => r.bin).filter(Boolean)).size;
+            const unknownCount = results.filter(r => !r.known).length;
+            if (countEl) countEl.textContent = String(results.length);
+            if (uniqueEl) uniqueEl.textContent = String(uniqueBins);
+            if (unknownEl) unknownEl.textContent = String(unknownCount);
+            resultsBody.innerHTML = results.map(r => {
+                const binCell = r.bin ? escapeHtml(r.bin) : '—';
+                const knownBadge = r.known
+                    ? '<span class="severity-badge" style="background: rgba(34,197,94,0.12); color: #22c55e; border: 1px solid rgba(34,197,94,0.35);">KNOWN</span>'
+                    : '<span class="severity-badge" style="background: rgba(239,68,68,0.12); color: #ef4444; border: 1px solid rgba(239,68,68,0.35);">UNKNOWN</span>';
+                return '<tr>'
+                    + '<td style="max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="' + escapeHtml(r.input) + '">' + escapeHtml(r.input) + '</td>'
+                    + '<td><strong>' + binCell + '</strong> ' + knownBadge + '</td>'
+                    + '<td>' + escapeHtml(r.brand || '—') + '</td>'
+                    + '<td>' + escapeHtml(r.type || '—') + '</td>'
+                    + '<td>' + escapeHtml(r.issuer || '—') + '</td>'
+                    + '<td>' + escapeHtml(r.country || '—') + '</td>'
+                    + '<td>' + escapeHtml(r.level || '—') + '</td>'
+                    + '<td style="max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="' + escapeHtml(r.summary) + '">' + escapeHtml(r.summary) + '</td>'
+                    + '</tr>';
+            }).join('');
+        }
+
+        async function runBinCheck() {
+            const raw = (inputEl.value || '').trim();
+            if (!raw) { setStatus('Paste at least one card or BIN.', true); return; }
+            const items = raw.split('\n').map(s => s.trim()).filter(Boolean);
+            if (!items.length) { setStatus('Paste at least one card or BIN.', true); return; }
+            if (items.length > 5000) { setStatus('Max 5000 inputs per batch.', true); return; }
+            runBtn.disabled = true;
+            const original = runBtn.textContent;
+            runBtn.textContent = 'Checking…';
+            setStatus('Checking ' + items.length + ' input(s)…', false);
+            try {
+                const res = await fetch('/api/bin-check', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ cards: items })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.success) throw new Error(data.error || ('HTTP ' + res.status));
+                binCheckLastResults = data.results || [];
+                renderResults(binCheckLastResults);
+                setStatus('Checked ' + binCheckLastResults.length + ' input(s).', false);
+            } catch (e) {
+                setStatus(e.message || 'BIN check failed.', true);
+                binCheckLastResults = [];
+            } finally {
+                runBtn.disabled = false;
+                runBtn.textContent = original;
+            }
+        }
+
+        runBtn.addEventListener('click', runBinCheck);
+
+        sampleBtn.addEventListener('click', () => {
+            inputEl.value = SAMPLE;
+            setStatus('Sample inserted — click "Check BINs".', false);
+        });
+
+        clearBtn.addEventListener('click', () => {
+            inputEl.value = '';
+            binCheckLastResults = [];
+            renderResults([]);
+            if (countEl) countEl.textContent = '0';
+            if (uniqueEl) uniqueEl.textContent = '0';
+            if (unknownEl) unknownEl.textContent = '0';
+            setStatus('', false);
+        });
+
+        exportBtn.addEventListener('click', () => {
+            if (!binCheckLastResults.length) { setStatus('Nothing to export — run a check first.', true); return; }
+            const esc = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+            const headers = ['Input', 'BIN', 'Known', 'Brand', 'Type', 'Issuer', 'Country', 'Level', 'Summary'];
+            const csv = [headers.join(',')]
+                .concat(binCheckLastResults.map(r => [
+                    r.input, r.bin, r.known ? 'YES' : 'NO',
+                    r.brand, r.type, r.issuer, r.country, r.level, r.summary
+                ].map(esc).join(',')))
+                .join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'bin-check-' + new Date().toISOString().slice(0, 10) + '.csv';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setStatus('CSV exported.', false);
+        });
+
+        setStatus('', false);
     }
 });

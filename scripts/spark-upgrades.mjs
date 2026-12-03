@@ -91,6 +91,12 @@ export function createThinkingSpinner(label = 'Thinking', { color = '' } = {}) {
   };
 }
 
+export function wrapSparkCommand(command, targetDir) {
+  return targetDir
+    ? `mkdir -p "${targetDir}" && cd "${targetDir}" && ${command}`
+    : command;
+}
+
 export function attachUpgrades(proto, C) {
   // ---------- state bootstrap ----------
   const _origCtorInit = null; // patched from outside via ensureUpgradeState
@@ -103,6 +109,8 @@ export function attachUpgrades(proto, C) {
     if (this._upgradesReady) return;
     this._upgradesReady = true;
     this.workspaceRoot = this.workspaceRoot || process.cwd(); // #2 no binding
+    this.sparkWorkspaceDir = this.sparkWorkspaceDir || null;
+    this.sparkWorkspacesRoot = process.env.SPARK_WORKSPACES_ROOT || '~/workspaces';
     this.agentMode = false;
     this.ctxFiles = this.ctxFiles || []; // absolute paths
     this.pendingImages = this.pendingImages || []; // data URLs / paths for next chat
@@ -113,6 +121,7 @@ export function attachUpgrades(proto, C) {
       if (fs.existsSync(STATE_PATH)) {
         const s = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
         if (s.workspaceRoot) this.workspaceRoot = s.workspaceRoot;
+        if (s.sparkWorkspaceDir) this.sparkWorkspaceDir = s.sparkWorkspaceDir;
         if (Array.isArray(s.ctxFiles)) this.ctxFiles = s.ctxFiles.filter((p) => fs.existsSync(p));
       }
     } catch {
@@ -128,6 +137,7 @@ export function attachUpgrades(proto, C) {
         JSON.stringify(
           {
             workspaceRoot: this.workspaceRoot,
+            sparkWorkspaceDir: this.sparkWorkspaceDir,
             ctxFiles: this.ctxFiles,
             updatedAt: new Date().toISOString(),
           },
@@ -154,19 +164,139 @@ export function attachUpgrades(proto, C) {
     }
   };
 
-  // ---------- #2 workspace (no binding) ----------
-  proto.cmdWorkspace = function cmdWorkspace(argStr) {
+  // ---------- #2 workspace (local & remote Spark workspace) ----------
+  proto.spawnSparkWorkspace = async function spawnSparkWorkspace({ notify = true } = {}) {
+    this.ensureUpgradeState();
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const rand = Math.random().toString(36).slice(2, 6);
+    const dirName = `chat_${stamp}_${rand}`;
+    const root = this.sparkWorkspacesRoot || '~/workspaces';
+    const remoteTarget = `${root}/${dirName}`;
+
+    let resolvedPath = remoteTarget;
+    try {
+      const manifest = JSON.stringify({
+        chatId: dirName,
+        createdAt: now.toISOString(),
+        host: this.sparkAlias,
+        model: this.activeModel?.name || 'qwen',
+      });
+      const remoteCmd = `mkdir -p "${remoteTarget}" && echo '${manifest}' > "${remoteTarget}/.spark-chat.json" && cd "${remoteTarget}" && pwd`;
+      const { stdout } = await execFileP(
+        'ssh',
+        [
+          '-o', 'BatchMode=yes',
+          '-o', 'ConnectTimeout=5',
+          this.sparkAlias,
+          `bash -lc ${JSON.stringify(remoteCmd)}`,
+        ],
+        { timeout: 8000 },
+      );
+      if (stdout && stdout.trim()) {
+        resolvedPath = stdout.trim();
+      }
+    } catch {
+      // Offline fallback: directory will be created upon first remote execution
+    }
+
+    this.sparkWorkspaceDir = resolvedPath;
+    this.saveUpgradeState();
+    this.journal({ type: 'spawn-spark-workspace', dir: this.sparkWorkspaceDir });
+
+    if (notify) {
+      console.log(`\n${C.brightGreen}⚡ New Spark workspace spawned:${C.reset} ${C.brightCyan}${this.sparkWorkspaceDir}${C.reset} ${C.dim}(on ${this.sparkAlias})${C.reset}\n`);
+    }
+    return this.sparkWorkspaceDir;
+  };
+
+  proto.cmdWorkspace = async function cmdWorkspace(argStr) {
     this.ensureUpgradeState();
     const a = (argStr || '').trim();
     if (!a || a === 'show' || a === 'status') {
-      console.log(`\n${C.bold}workspace:${C.reset} ${this.workspaceRoot}`);
-      console.log(`${C.dim}(informational only — /cd is not locked)${C.reset}\n`);
+      console.log(`\n${C.bold}Workspace Status:${C.reset}`);
+      console.log(`  ${C.bold}Local Root:${C.reset}       ${C.cyan}${this.workspaceRoot}${C.reset} ${C.dim}(/cd is free)${C.reset}`);
+      console.log(`  ${C.bold}Spark Workspace:${C.reset}  ${C.brightCyan}${this.sparkWorkspaceDir || '(not spawned)'}${C.reset} ${C.dim}(on ${this.sparkAlias})${C.reset}`);
+      console.log(`\n${C.dim}Usage:${C.reset}`);
+      console.log(`  ${C.cyan}/workspace new${C.reset}                Spawn a completely fresh workspace dir on Spark`);
+      console.log(`  ${C.cyan}/workspace list | ls${C.reset}          List all past chat workspaces on Spark`);
+      console.log(`  ${C.cyan}/workspace switch <name>${C.reset}    Switch active workspace to an earlier chat dir`);
+      console.log(`  ${C.cyan}/workspace here | .${C.reset}           Set local workspace to ${this.localCwd}`);
+      console.log(`  ${C.cyan}/workspace <path>${C.reset}             Set local workspace root`);
+      console.log(`  ${C.cyan}/workspace remote <path>${C.reset}      Set remote Spark workspace directory\n`);
+      return;
+    }
+    if (a === 'new' || a === 'spawn') {
+      await this.spawnSparkWorkspace({ notify: true });
+      return;
+    }
+    if (a === 'list' || a === 'ls') {
+      try {
+        const root = this.sparkWorkspacesRoot || '~/workspaces';
+        const res = await execFileP(
+          'ssh',
+          ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', this.sparkAlias, `bash -lc "ls -ld ${root}/chat_* 2>/dev/null || echo 'none'"`],
+          { timeout: 6000 },
+        );
+        console.log(`\n${C.bold}Spark Chat Workspaces (${this.sparkAlias}:${root}):${C.reset}`);
+        if (!res.stdout || res.stdout.includes('none')) {
+          console.log(`  ${C.dim}(no chat workspaces found)${C.reset}\n`);
+        } else {
+          res.stdout.split('\n').filter(Boolean).forEach((line) => {
+            const isCurrent = this.sparkWorkspaceDir && line.includes(path.basename(this.sparkWorkspaceDir));
+            console.log(`  ${isCurrent ? C.brightGreen + '● ' : '  '}${line}${C.reset}`);
+          });
+          console.log();
+        }
+      } catch (e) {
+        console.log(`${C.red}✖ Failed to query Spark workspaces: ${e.message}${C.reset}\n`);
+      }
+      return;
+    }
+    if (a.startsWith('switch ')) {
+      const targetName = a.replace(/^switch\s+/, '').trim();
+      const root = this.sparkWorkspacesRoot || '~/workspaces';
+      const targetPath = targetName.startsWith('~') || targetName.startsWith('/') ? targetName : `${root}/${targetName}`;
+      this.sparkWorkspaceDir = targetPath;
+      this.saveUpgradeState();
+      console.log(`${C.green}✔ Switched active Spark workspace to: ${this.sparkWorkspaceDir}${C.reset}\n`);
+      return;
+    }
+    if (a.startsWith('remote ') || a.startsWith('spark ')) {
+      const rPath = a.replace(/^(remote|spark)\s+/, '').trim();
+      if (!rPath) {
+        console.log(`${C.yellow}Usage: /workspace remote <path>${C.reset}\n`);
+        return;
+      }
+      try {
+        let resolved = rPath;
+        const res = await execFileP(
+          'ssh',
+          [
+            '-o', 'BatchMode=yes',
+            '-o', 'ConnectTimeout=5',
+            this.sparkAlias,
+            `bash -lc ${JSON.stringify(`mkdir -p "${rPath}" && cd "${rPath}" && pwd`)}`,
+          ],
+          { timeout: 8000 },
+        ).catch(() => null);
+        if (res?.stdout?.trim()) resolved = res.stdout.trim();
+        this.sparkWorkspaceDir = resolved;
+        this.saveUpgradeState();
+        this.journal({ type: 'set-spark-workspace', dir: this.sparkWorkspaceDir });
+        console.log(`${C.green}✔ Spark workspace = ${this.sparkWorkspaceDir}${C.reset}\n`);
+      } catch {
+        this.sparkWorkspaceDir = rPath;
+        this.saveUpgradeState();
+        console.log(`${C.yellow}✔ Spark workspace set to ${rPath} (offline fallback)${C.reset}\n`);
+      }
       return;
     }
     if (a === 'here' || a === '.') {
       this.workspaceRoot = this.localCwd;
       this.saveUpgradeState();
-      console.log(`${C.green}✔ workspace = ${this.workspaceRoot}${C.reset}\n`);
+      console.log(`${C.green}✔ Local workspace = ${this.workspaceRoot}${C.reset}\n`);
       return;
     }
     try {
@@ -174,7 +304,7 @@ export function attachUpgrades(proto, C) {
       if (!fs.statSync(target).isDirectory()) throw new Error('Not a directory');
       this.workspaceRoot = target;
       this.saveUpgradeState();
-      console.log(`${C.green}✔ workspace = ${this.workspaceRoot}${C.reset}\n`);
+      console.log(`${C.green}✔ Local workspace = ${this.workspaceRoot}${C.reset}\n`);
     } catch (e) {
       console.log(`${C.red}✖ ${e.message}${C.reset}\n`);
     }
@@ -239,11 +369,15 @@ export function attachUpgrades(proto, C) {
   };
 
   // ---------- #4 remote bash ----------
-  proto.runRemoteBash = function runRemoteBash(command, { timeoutMs = 120000 } = {}) {
+  proto.wrapSparkCommand = wrapSparkCommand;
+  proto.runRemoteBash = function runRemoteBash(command, { timeoutMs = 120000, cwd } = {}) {
+    this.ensureUpgradeState();
+    const targetDir = cwd || this.sparkWorkspaceDir;
+    const wrappedCommand = wrapSparkCommand(command, targetDir);
     return new Promise((resolve) => {
       const child = spawn(
         'ssh',
-        ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', this.sparkAlias, `bash -lc ${JSON.stringify(command)}`],
+        ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', this.sparkAlias, `bash -lc ${JSON.stringify(wrappedCommand)}`],
         { stdio: ['ignore', 'pipe', 'pipe'] },
       );
       let stdout = '';
@@ -275,14 +409,16 @@ export function attachUpgrades(proto, C) {
   };
 
   proto.cmdSparkBash = async function cmdSparkBash(argStr) {
+    this.ensureUpgradeState();
     if (!argStr) {
-      console.log(`${C.yellow}Usage: /spark-bash <command>   (runs on ${this.sparkAlias} via SSH)${C.reset}\n`);
+      console.log(`${C.yellow}Usage: /spark-bash <command>   (runs on ${this.sparkAlias} in ${this.sparkWorkspaceDir || '~'})${C.reset}\n`);
       return;
     }
-    console.log(`${C.dim}${this.sparkAlias}$ ${argStr}${C.reset}`);
+    const locationTag = this.sparkWorkspaceDir ? ` [${this.sparkWorkspaceDir}]` : '';
+    console.log(`${C.dim}${this.sparkAlias}${locationTag}$ ${argStr}${C.reset}`);
     const res = await this.runRemoteBash(argStr);
     console.log(`${C.dim}${res.code === 0 ? C.green : C.red}exit ${res.code}${C.reset}\n`);
-    this.journal({ type: 'spark-bash', cmd: argStr, code: res.code });
+    this.journal({ type: 'spark-bash', cmd: argStr, code: res.code, workspace: this.sparkWorkspaceDir });
   };
 
   // ---------- #5 PTY ----------
@@ -644,7 +780,7 @@ export function attachUpgrades(proto, C) {
         type: 'function',
         function: {
           name: 'spark_bash',
-          description: 'Run bash on DGX Spark via ssh flak3dd. Real output only.',
+          description: `Run bash on DGX Spark via ssh ${this.sparkAlias || 'flak3dd'} in active workspace (${this.sparkWorkspaceDir || '~/workspaces'}). Real output only.`,
           parameters: {
             type: 'object',
             properties: { cmd: { type: 'string' } },

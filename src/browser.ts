@@ -157,14 +157,28 @@ export async function checkProxyHealth(zoneId: string): Promise<{ healthy: boole
 }
 
 /** Standard anti-detection HTTP headers for Australian browsing */
+/**
+ * Context-wide extra headers.
+ *
+ * IMPORTANT: do NOT add any `Sec-Fetch-*` key here.
+ *
+ * Playwright's `extraHTTPHeaders` are stamped on EVERY request in the context and,
+ * as soon as one `Sec-Fetch-*` header is overridden, Chromium stops computing the
+ * rest of the `Sec-Fetch-*` set for that request. The plate-search POST then goes
+ * out with a partial/inconsistent Sec-Fetch trio (e.g. `sec-fetch-dest=document`
+ * with no `sec-fetch-mode`/`sec-fetch-site`) and the WA DoT (Wicket) account
+ * lookup silently answers with the bare search form
+ * (`.../accountlookup/?1`) instead of the results page
+ * (`.../accountlookup/wicket/page?1`) — i.e. the "search submit failed silently"
+ * failure. Verified empirically: adding any single one of
+ * `Sec-Fetch-Dest: document`, `Sec-Fetch-Mode: navigate`,
+ * `Sec-Fetch-Site: none`, `Sec-Fetch-User: ?1` reproduces it; removing them all
+ * (letting Chromium emit correct per-request values) fixes it.
+ */
 const STEALTH_HEADERS = {
   'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
   'Accept-Language': 'en-AU,en-GB;q=0.9,en-US;q=0.8',
   'Accept-Encoding': 'gzip, deflate, br',
-  'Sec-Fetch-Dest': 'document',
-  'Sec-Fetch-Mode': 'navigate',
-  'Sec-Fetch-Site': 'none',
-  'Sec-Fetch-User': '?1',
   'Upgrade-Insecure-Requests': undefined,
   'Referer': 'https://www.google.com.au/',
 };

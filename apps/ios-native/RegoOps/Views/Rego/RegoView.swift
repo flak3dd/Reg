@@ -113,6 +113,12 @@ public struct RegoView: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 24)
                     }
+                    .refreshable {
+                        if let status = try? await client.fetchRegoStatus() {
+                            regoStatus = status
+                            isRunning = status.status == "running"
+                        }
+                    }
 
                     // Bottom Thumb-Zone Sticky Action Bar
                     VStack(spacing: 0) {

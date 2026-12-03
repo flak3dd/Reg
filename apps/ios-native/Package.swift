@@ -18,7 +18,10 @@ let package = Package(
         .target(
             name: "RegoOps",
             path: "RegoOps",
-            exclude: ["Info.plist"]
+            exclude: ["Info.plist"],
+            resources: [
+                .process("Assets.xcassets")
+            ]
         ),
     ]
 )

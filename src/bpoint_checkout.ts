@@ -11,6 +11,7 @@ import {
   type FieldInfo, type AIOutcome,
 } from './ai_helper.js';
 import { lookupBin, extractBin } from './bin_lookup.js';
+import { capCardholderName, extractCardsFromText } from './checkout_helpers.js';
 
 // --- Configuration & Paths ---
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -517,17 +518,32 @@ function loadCardQueue(): CardData[] {
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
+
+    // Fast path: strict pipe format name|number|mm|yy|cvv (part 2 must be the PAN)
     const parts = trimmed.split('|').map(p => p.trim());
-    if (parts.length < 4) continue;
-    const [holderName, number, expiryMonth, expiryYear, cvv = ''] = parts;
-    if (!number || !expiryMonth || !expiryYear) continue;
-    pool.push({
-      number: number.replace(/\s/g, ''),
-      holderName: holderName || process.env.BPOINT_CARD_HOLDER || 'John Smith',
-      expiryMonth: expiryMonth.padStart(2, '0'),
-      expiryYear: expiryYear.length >= 4 ? expiryYear.slice(2) : expiryYear,
-      cvv,
-    });
+    const strictNumber = parts.length >= 4 ? parts[1].replace(/\s/g, '') : '';
+    if (parts.length >= 4 && /^\d{13,19}$/.test(strictNumber)) {
+      const [holderName, , expiryMonth, expiryYear, cvv = ''] = parts;
+      pool.push({
+        number: strictNumber,
+        holderName: capCardholderName(holderName) || process.env.BPOINT_CARD_HOLDER || 'John Smith',
+        expiryMonth: expiryMonth.padStart(2, '0'),
+        expiryYear: expiryYear.length >= 4 ? expiryYear.slice(2) : expiryYear,
+        cvv,
+      });
+      continue;
+    }
+
+    // Any-text fallback: auto-extract card(s) from the line
+    for (const c of extractCardsFromText(trimmed)) {
+      pool.push({
+        number: c.card_number,
+        holderName: c.cardholder_name || process.env.BPOINT_CARD_HOLDER || 'John Smith',
+        expiryMonth: c.expiry_month,
+        expiryYear: c.expiry_year,
+        cvv: c.cvv,
+      });
+    }
   }
   log(`Loaded ${pool.length} cards from queue ${queuePath}`, 'info');
   return pool;
@@ -2013,6 +2029,24 @@ if (isMain) {
       timestamp: new Date().toISOString(),
     };
     fs.writeFileSync(statusFile, JSON.stringify(initialStatus, null, 2));
+
+    // A dashboard Stop (or Ctrl-C) sends SIGINT: the script would otherwise die with
+    // `is_running: true` left behind in the status file. Mark the run stopped first.
+    let shuttingDown = false;
+    const markStopped = (signal: string) => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      try {
+        log(`Run interrupted (${signal}) — marking status stopped`, 'warning');
+        const snapshot = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf-8')) : {};
+        snapshot.is_running = false;
+        snapshot.current = null;
+        snapshot.timestamp = new Date().toISOString();
+        safeWrite(statusFile, snapshot);
+      } catch { /* status file unavailable — nothing to patch */ }
+    };
+    process.once('SIGINT', () => { markStopped('SIGINT'); process.exit(130); });
+    process.once('SIGTERM', () => { markStopped('SIGTERM'); process.exit(143); });
 
     // Ensure we have at least one card configured before launching browser
     if (CARD_POOL.length === 0 && (!RUNTIME.cardNumber || !RUNTIME.cardExpiry || !RUNTIME.cardCvv)) {

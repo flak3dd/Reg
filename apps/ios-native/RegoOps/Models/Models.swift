@@ -193,12 +193,79 @@ public struct LogEntry: Codable, Identifiable, Sendable {
     public let timestamp: String
     public let level: String        // "info", "success", "warning", "error"
     public let message: String
+    public let metadata: LogMetadata?
 
-    public init(id: String, source: String, timestamp: String, level: String, message: String) {
+    public init(id: String, source: String, timestamp: String, level: String, message: String, metadata: LogMetadata? = nil) {
         self.id = id
         self.source = source
         self.timestamp = timestamp
         self.level = level
         self.message = message
+        self.metadata = metadata
+    }
+}
+
+public struct LogMetadata: Codable, Sendable {
+    public let vin: String?
+    public let testDate: String?
+    public let status: String?
+    public let last4: String?
+    public let plate: String?
+    public let brand: String?
+    public let bin: String?
+    public let bin_info: String?
+    public let transaction_date: String?
+    public let interests: [String]?
+    public let flags: [String]?
+    public let error: String?
+    public let details: String?
+    public let screenshot: String?
+
+    public init(
+        vin: String? = nil,
+        testDate: String? = nil,
+        status: String? = nil,
+        last4: String? = nil,
+        plate: String? = nil,
+        brand: String? = nil,
+        bin: String? = nil,
+        bin_info: String? = nil,
+        transaction_date: String? = nil,
+        interests: [String]? = nil,
+        flags: [String]? = nil,
+        error: String? = nil,
+        details: String? = nil,
+        screenshot: String? = nil
+    ) {
+        self.vin = vin
+        self.testDate = testDate
+        self.status = status
+        self.last4 = last4
+        self.plate = plate
+        self.brand = brand
+        self.bin = bin
+        self.bin_info = bin_info
+        self.transaction_date = transaction_date
+        self.interests = interests
+        self.flags = flags
+        self.error = error
+        self.details = details
+        self.screenshot = screenshot
+    }
+}
+
+// MARK: - Card Queue Item (device-safe, last4 only)
+public struct CardQueueItem: Codable, Identifiable, Sendable {
+    public var id: String { "\(card_last4)-\(expiry)" }
+    public let cardholder_name: String?
+    public let card_last4: String
+    public let expiry: String
+    public let brand: String?
+
+    public init(cardholder_name: String? = nil, card_last4: String, expiry: String, brand: String? = nil) {
+        self.cardholder_name = cardholder_name
+        self.card_last4 = card_last4
+        self.expiry = expiry
+        self.brand = brand
     }
 }

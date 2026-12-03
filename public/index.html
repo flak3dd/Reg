@@ -10,9 +10,9 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap"></noscript>
-    <link rel="stylesheet" href="/style.css?v=26">
-    <link rel="stylesheet" href="/dork_style.css?v=26">
-    <link rel="stylesheet" href="/portbeacon_style.css?v=26">
+    <link rel="stylesheet" href="/style.css?v=27">
+    <link rel="stylesheet" href="/dork_style.css?v=27">
+    <link rel="stylesheet" href="/portbeacon_style.css?v=27">
     <!-- Chart.js + dorkLibrary.js deferred until AutoDork module opens (see app.js ensureDorkAssets) -->
 </head>
 <body>
@@ -37,25 +37,15 @@
                 <p>Select a module to begin</p>
             </div>
             <div class="hub-grid">
-                <div class="hub-card" data-target="mod-batch" role="button" tabindex="0">
-                    <span class="hub-icon">⚡</span>
-                    <h3 class="hub-title">Batch Runner</h3>
-                    <span class="hub-sub">PPSR automation</span>
+                <div class="hub-card" data-target="mod-batch" role="button" tabindex="0" style="border-color: rgba(56, 189, 248, 0.4); background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.12), transparent 70%), var(--bg-surface);">
+                    <span class="hub-icon">💳</span>
+                    <h3 class="hub-title" style="color: #38bdf8;">Payments</h3>
+                    <span class="hub-sub">PPSR · WAREGO · PAYADV · BIKEFACTS</span>
                 </div>
                 <div class="hub-card" data-target="mod-rego" role="button" tabindex="0">
                     <span class="hub-icon">🚗</span>
                     <h3 class="hub-title">Plate Lookup</h3>
                     <span class="hub-sub">Worker pool scan</span>
-                </div>
-                <div class="hub-card" data-target="mod-checkout" role="button" tabindex="0">
-                    <span class="hub-icon">💳</span>
-                    <h3 class="hub-title">Checkout</h3>
-                    <span class="hub-sub">WA payment flow</span>
-                </div>
-                <div class="hub-card" data-target="mod-flow" role="button" tabindex="0">
-                    <span class="hub-icon">🔗</span>
-                    <h3 class="hub-title">Full Flow</h3>
-                    <span class="hub-sub">Scan → Pay → BPoint → PPSR</span>
                 </div>
                 <div class="hub-card" data-target="mod-logs" role="button" tabindex="0">
                     <span class="hub-icon">📜</span>
@@ -72,25 +62,17 @@
                     <h3 class="hub-title">AutoDork Scan</h3>
                     <span class="hub-sub">Footprint recon</span>
                 </div>
-                <div class="hub-card" data-target="mod-portbeacon" role="button" tabindex="0">
-                    <span class="hub-icon">📡</span>
-                    <h3 class="hub-title">PortBeacon</h3>
-                    <span class="hub-sub">Stealth port map</span>
-                </div>
-                <div class="hub-card" data-target="mod-bpoint" role="button" tabindex="0">
+                <div class="hub-card" data-target="mod-bikefacts" role="button" tabindex="0">
+            <div class="hub-card-icon" style="font-size:1.7rem;line-height:1;">🚲</div>
+            <div class="hub-card-body">
+              <div class="hub-card-title">BikeFacts</div>
+              <div class="hub-card-desc">PPSR bike-history report — single live card checkout.</div>
+            </div>
+          </div>
+<div class="hub-card" data-target="mod-bpoint" role="button" tabindex="0">
                     <span class="hub-icon">💰</span>
                     <h3 class="hub-title">BPoint Checker</h3>
                     <span class="hub-sub">Multi-biller run</span>
-                </div>
-                <div class="hub-card" data-target="mod-top-checkouts" role="button" tabindex="0" style="border-color: rgba(56, 189, 248, 0.4); background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.12), transparent 70%), var(--bg-surface);">
-                    <span class="hub-icon">🎯</span>
-                    <h3 class="hub-title" style="color: #38bdf8;">Direct Checkouts</h3>
-                    <span class="hub-sub">Top 5 zero-lookup gateways</span>
-                </div>
-                <div class="hub-card" data-target="mod-dashboard" role="button" tabindex="0">
-                    <span class="hub-icon">📊</span>
-                    <h3 class="hub-title">Dashboard</h3>
-                    <span class="hub-sub">Live ops overview</span>
                 </div>
             </div>
         </section>
@@ -98,17 +80,13 @@
         <!-- ═══ FLOATING DOCK ═══ -->
         <nav class="floating-dock" id="floating-dock">
             <button class="dock-btn active" data-target="home"><span class="icon">🏠</span><span class="dock-tooltip">Home</span></button>
-            <button class="dock-btn" data-target="mod-batch"><span class="icon">⚡</span><span class="dock-tooltip">Batch</span></button>
+            <button class="dock-btn" data-target="mod-batch"><span class="icon">💳</span><span class="dock-tooltip">Payments</span></button>
             <button class="dock-btn" data-target="mod-rego"><span class="icon">🚗</span><span class="dock-tooltip">Plates</span></button>
-            <button class="dock-btn" data-target="mod-checkout"><span class="icon">💳</span><span class="dock-tooltip">Checkout</span></button>
-            <button class="dock-btn" data-target="mod-top-checkouts"><span class="icon">🎯</span><span class="dock-tooltip">Direct Pay</span></button>
-            <button class="dock-btn" data-target="mod-flow"><span class="icon">🔗</span><span class="dock-tooltip">Full Flow</span></button>
             <button class="dock-btn" data-target="mod-logs"><span class="icon">📜</span><span class="dock-tooltip">Logs</span></button>
             <button class="dock-btn" data-target="mod-syslogs"><span class="icon">🖥️</span><span class="dock-tooltip">System</span></button>
             <button class="dock-btn" data-target="mod-dork"><span class="icon">🛡️</span><span class="dock-tooltip">AutoDork</span></button>
-            <button class="dock-btn" data-target="mod-portbeacon"><span class="icon">📡</span><span class="dock-tooltip">PortBeacon</span></button>
             <button class="dock-btn" data-target="mod-bpoint"><span class="icon">💰</span><span class="dock-tooltip">BPoint</span></button>
-            <button class="dock-btn" data-target="mod-dashboard"><span class="icon">📊</span><span class="dock-tooltip">Dashboard</span></button>
+            <button class="dock-btn" data-target="mod-bikefacts"><span class="icon">🚲</span><span class="dock-tooltip">BikeFacts</span></button>
         </nav>
 
         <!-- ═══ MODULE: BATCH RUNNER ═══ -->
@@ -116,11 +94,26 @@
             <div class="module-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
                 <div style="display: flex; align-items: center; gap: 12px;">
                     <button class="btn-back" data-nav="home">←</button>
-                    <h2 class="module-title"><span class="title-accent">Batch</span> Runner</h2>
+                    <h2 class="module-title"><span class="title-accent">PPSR</span> Runner</h2>
                 </div>
                 <div id="ppsr-portal-status-badge" class="rego-status-badge" style="display: flex; align-items: center; gap: 6px; padding: 6px 14px; font-size: 0.8rem; border-radius: 9999px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3);">
                     <span class="pulse-dot" id="ppsr-portal-status-dot" style="background: #10b981;"></span>
                     <span id="ppsr-portal-status-text">PPSR Portal: Online</span>
+                </div>
+                <div class="cardops-tabs" role="tablist" style="flex-basis: 100%; display: flex; gap: 8px; margin-top: 6px; border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; flex-wrap: wrap;">
+                    <button type="button" class="tab-btn cardops-tab active" data-coop-tab="mod-batch" style="background: rgba(255,255,255,0.06); border: 1px solid var(--glass-border); padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-primary); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">⚡ PPSR</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-checkout" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💳 WAREGO</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-top-checkouts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🎯 PAYADV</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-binkheck" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🔎 BIN CHECK</button>
+                </div>
+                <div class="cardops-runbar" style="flex-basis: 100%; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--glass-border);">
+                    <span style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em;">Run isolated</span>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="ppsr" checked style="cursor:pointer;"> PPSR</label>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="warego" checked style="cursor:pointer;"> WAREGO</label>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="payadv" checked style="cursor:pointer;"> PAYADV</label>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.78rem; color:var(--text-muted);">PPSR count <input type="number" class="pa-ppsr-count" min="1" max="50" value="5" style="width:60px; padding:4px 8px; border-radius:var(--radius-sm); background:var(--bg-surface); color:var(--text-primary); border:1px solid var(--border-subtle); font-size:0.8rem;"></label>
+                    <button type="button" class="btn btn-primary pa-run-selected-btn" style="width:auto; padding:6px 16px; font-size:0.82rem;">▶ Run Selected</button>
+                    <span class="pa-run-feedback" style="font-size:0.78rem; color:var(--text-muted);"></span>
                 </div>
             </div>
             <div class="module-body">
@@ -438,16 +431,31 @@
 
         <!-- ═══ MODULE: CHECKOUT ═══ -->
         <div class="module-view" id="mod-checkout">
-            <div class="module-header">
+            <div class="module-header" style="flex-wrap: wrap; gap: 8px;">
                 <button class="btn-back" data-nav="home">←</button>
-                <h2 class="module-title"><span class="title-accent">Interactive</span> Checkout</h2>
+                <h2 class="module-title"><span class="title-accent">WARE</span>GO</h2>
+                <div class="cardops-tabs" role="tablist" style="flex-basis: 100%; display: flex; gap: 8px; margin-top: 6px; border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; flex-wrap: wrap;">
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-batch" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">⚡ PPSR</button>
+                    <button type="button" class="tab-btn cardops-tab active" data-coop-tab="mod-checkout" style="background: rgba(255,255,255,0.06); border: 1px solid var(--glass-border); padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-primary); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💳 WAREGO</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-top-checkouts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🎯 PAYADV</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-binkheck" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🔎 BIN CHECK</button>
+                </div>
+                <div class="cardops-runbar" style="flex-basis: 100%; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--glass-border);">
+                    <span style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em;">Run isolated</span>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="ppsr" checked style="cursor:pointer;"> PPSR</label>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="warego" checked style="cursor:pointer;"> WAREGO</label>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="payadv" checked style="cursor:pointer;"> PAYADV</label>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.78rem; color:var(--text-muted);">PPSR count <input type="number" class="pa-ppsr-count" min="1" max="50" value="5" style="width:60px; padding:4px 8px; border-radius:var(--radius-sm); background:var(--bg-surface); color:var(--text-primary); border:1px solid var(--border-subtle); font-size:0.8rem;"></label>
+                    <button type="button" class="btn btn-primary pa-run-selected-btn" style="width:auto; padding:6px 16px; font-size:0.82rem;">▶ Run Selected</button>
+                    <span class="pa-run-feedback" style="font-size:0.78rem; color:var(--text-muted);"></span>
+                </div>
             </div>
             <div class="module-body">
                 <div class="glass-card glow-accent" style="max-width:1040px; margin:0 auto;">
                     <div class="flex-between" style="margin-bottom:20px;">
                         <div>
                             <h2 class="card-title"><span class="icon">💳</span> Payment Processor</h2>
-                            <p class="card-description mb-0">Automated checkout with manual card intervention support.</p>
+                            <p class="card-description mb-0">Automated WA checkout powered by loaded cards queue.</p>
                         </div>
                         <div class="flex-center">
                             <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-muted); margin-right:8px; cursor:pointer;">
@@ -477,12 +485,14 @@
                     </div>
                     <div style="display:flex; gap:16px; margin-bottom:20px;">
                         <div class="form-group" style="flex:3;margin-bottom:0;">
-                            <label for="checkout-cards-input">Cards Queue <span style="font-weight:normal;opacity:0.8;font-size:0.75rem;">(auto-extracts any format: name|pan|mm|yy|cvv, spaces, colons)</span></label>
-                            <textarea id="checkout-cards-input" rows="4" placeholder="John Smith|4564790011995921|03|27|157&#10;Jane Doe|5425233430109903|12|28|123"></textarea>
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                                <label for="checkout-cards-input" style="margin-bottom:0;">Cards Queue <span style="font-weight:normal;opacity:0.8;font-size:0.75rem;">(auto-extracts any format, adds random names &amp; pipes)</span></label>
+                                <button type="button" class="btn-icon" id="btn-checkout-format-cards" style="font-size:0.75rem; padding:2px 8px; cursor:pointer;" title="Auto-add random names & format to standard piping">⚡ Auto-Pipe &amp; Name</button>
+                            </div>
+                            <textarea id="checkout-cards-input" rows="4" placeholder="Oliver Smith|4564790011995921|03|27|157&#10;Charlotte Brown|5425233430109903|12|28|123&#10;5353161408003988&#09;02/29&#09;780"></textarea>
                         </div>
-                        <div class="form-group" style="flex:1;margin-bottom:0;">
-                            <label>&nbsp;</label>
-                            <button type="button" class="btn btn-secondary" id="btn-checkout-load-cards" style="width:100%;height:100%;">Load Cards</button>
+                        <div class="form-group" style="flex:1;margin-bottom:0; display:flex; flex-direction:column; justify-content:flex-end;">
+                            <button type="button" class="btn btn-secondary" id="btn-checkout-load-cards" style="width:100%;height:44px;">Load Cards</button>
                         </div>
                     </div>
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;" id="checkout-cards-queue-header">
@@ -495,19 +505,7 @@
                             <tbody id="checkout-cards-queue-body"><tr><td colspan="4" class="table-empty">No cards loaded.</td></tr></tbody>
                         </table>
                     </div>
-                    <div id="checkout-intervention-box" class="intervention-box hidden">
-                        <h3>⚠️ Manual Intervention Required</h3>
-                        <p style="margin-bottom:6px;">Waiting for card for plate: <strong id="checkout-pending-plate" style="color:var(--text-primary); font-size:1.1em;"></strong></p>
-                        <p style="margin-bottom:12px; font-size:0.75rem; color:var(--text-muted);">💡 Tip: Paste a complete card line into any field to auto-populate Name, Number, MM, YY, and CVV.</p>
-                        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-                            <input type="text" id="checkout-card-name" placeholder="Cardholder Name" style="flex:2; min-width:160px;">
-                            <input type="text" id="checkout-card-num" placeholder="Card Number" style="flex:2; min-width:160px;">
-                            <input type="text" id="checkout-card-mm" placeholder="MM" style="flex:1; min-width:50px;" maxlength="2">
-                            <input type="text" id="checkout-card-yy" placeholder="YY" style="flex:1; min-width:50px;" maxlength="2">
-                            <input type="text" id="checkout-card-cvv" placeholder="CVV" style="flex:1; min-width:60px;" maxlength="4">
-                            <button type="button" class="btn btn-primary" id="btn-checkout-submit-card" style="width:auto;">Submit</button>
-                        </div>
-                    </div>
+
                     <div class="flex-between" style="margin-bottom:10px;">
                         <span style="font-size:0.82rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em;">Checkout Results</span>
                         <button type="button" class="btn btn-secondary" id="btn-checkout-export-cards" style="width:auto; padding:6px 12px; font-size:0.78rem;">📥 Export Live/Dead Cards</button>
@@ -573,102 +571,6 @@
                         </div>
                     </div>
 
-                </div>
-            </div>
-        </div>
-
-        <!-- ═══ MODULE: FULL PAYMENT FLOW ═══ -->
-        <div class="module-view" id="mod-flow">
-            <div class="module-header">
-                <button class="btn-back" data-nav="home">←</button>
-                <h2 class="module-title"><span class="title-accent">Full</span> Payment Flow</h2>
-            </div>
-            <div class="module-body">
-                <div class="glass-card glow-accent" style="max-width:1100px; margin:0 auto;">
-                    <div class="flex-between" style="margin-bottom:18px; flex-wrap:wrap; gap:12px;">
-                        <div>
-                            <h2 class="card-title"><span class="icon">🔗</span> End-to-end payment pipeline</h2>
-                            <p class="card-description mb-0">Integrates Plate Scan → WA Checkout → Live Vault / Dead PPSR → BPoint multi-biller. Uses shared classification, screenshots, and card routing.</p>
-                        </div>
-                        <div class="flex-center" style="gap:8px;">
-                            <button type="button" class="btn btn-secondary" id="btn-flow-stop" disabled style="width:auto; padding:10px 16px;">Stop</button>
-                            <button type="button" class="btn btn-primary" id="btn-flow-start" style="width:auto; padding:10px 16px;">🚀 Start Full Flow</button>
-                        </div>
-                    </div>
-
-                    <!-- Stage pipeline rail -->
-                    <div id="flow-stage-rail" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:20px;">
-                        <div class="flow-stage-chip" data-stage="scan">1 · Scan</div>
-                        <div class="flow-stage-chip" data-stage="checkout">2 · Checkout</div>
-                        <div class="flow-stage-chip" data-stage="bridge">3 · Bridge</div>
-                        <div class="flow-stage-chip" data-stage="bpoint">4 · BPoint</div>
-                        <div class="flow-stage-chip" data-stage="ppsr">5 · PPSR</div>
-                        <div class="flow-stage-chip" data-stage="complete">Done</div>
-                    </div>
-
-                    <div class="grid-2col" style="gap:16px; margin-bottom:16px;">
-                        <div>
-                            <h3 style="font-size:0.85rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em; margin-bottom:10px;">Stages</h3>
-                            <div style="display:flex; flex-direction:column; gap:8px;">
-                                <label style="display:flex; align-items:center; gap:8px; cursor:pointer;"><input type="checkbox" id="flow-stage-scan" checked> Scan plates (payment due)</label>
-                                <label style="display:flex; align-items:center; gap:8px; cursor:pointer;"><input type="checkbox" id="flow-stage-checkout" checked> WA Checkout (fill + submit + classify)</label>
-                                <label style="display:flex; align-items:center; gap:8px; cursor:pointer;"><input type="checkbox" id="flow-stage-bpoint" checked> BPoint multi-biller (live vault)</label>
-                                <label style="display:flex; align-items:center; gap:8px; cursor:pointer;"><input type="checkbox" id="flow-stage-ppsr" checked> PPSR prep (dead cards)</label>
-                            </div>
-                            <div style="display:flex; gap:12px; margin-top:14px; flex-wrap:wrap;">
-                                <div class="form-group" style="margin:0; min-width:100px;">
-                                    <label for="flow-term">Term</label>
-                                    <select id="flow-term"><option value="3">3 Mo</option><option value="6">6 Mo</option><option value="12" selected>12 Mo</option></select>
-                                </div>
-                                <div class="form-group" style="margin:0; min-width:100px;">
-                                    <label for="flow-workers">Workers</label>
-                                    <input type="number" id="flow-workers" value="3" min="1" max="20" style="width:80px;">
-                                </div>
-                                <div class="form-group" style="margin:0; min-width:100px;">
-                                    <label for="flow-max-hits">Max hits</label>
-                                    <input type="number" id="flow-max-hits" value="3" min="0" max="100" style="width:80px;" title="0 = wait until scan exits">
-                                </div>
-                                <label style="display:flex; align-items:center; gap:6px; margin-top:22px; cursor:pointer;">
-                                    <input type="checkbox" id="flow-headless" checked> Headless
-                                </label>
-                            </div>
-                        </div>
-                        <div>
-                            <h3 style="font-size:0.85rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em; margin-bottom:10px;">Live counts</h3>
-                            <div class="grid-2col" style="gap:10px;" id="flow-counts">
-                                <div class="glass-card" style="padding:12px;"><div style="font-size:0.72rem;color:var(--text-muted);">Rego hits</div><div id="flow-count-hits" style="font-size:1.4rem;font-weight:600;">0</div></div>
-                                <div class="glass-card" style="padding:12px;"><div style="font-size:0.72rem;color:var(--text-muted);">Queue</div><div id="flow-count-queue" style="font-size:1.4rem;font-weight:600;">0</div></div>
-                                <div class="glass-card" style="padding:12px;"><div style="font-size:0.72rem;color:var(--text-muted);">Checkout OK</div><div id="flow-count-ok" style="font-size:1.4rem;font-weight:600;color:var(--success,#3ecf8e);">0</div></div>
-                                <div class="glass-card" style="padding:12px;"><div style="font-size:0.72rem;color:var(--text-muted);">Checkout fail</div><div id="flow-count-fail" style="font-size:1.4rem;font-weight:600;color:var(--danger,#f07178);">0</div></div>
-                                <div class="glass-card" style="padding:12px;"><div style="font-size:0.72rem;color:var(--text-muted);">Live vault</div><div id="flow-count-vault" style="font-size:1.4rem;font-weight:600;">0</div></div>
-                                <div class="glass-card" style="padding:12px;"><div style="font-size:0.72rem;color:var(--text-muted);">PPSR dead</div><div id="flow-count-ppsr" style="font-size:1.4rem;font-weight:600;">0</div></div>
-                            </div>
-                            <p id="flow-message" style="margin-top:12px; font-size:0.9rem; color:var(--text-secondary);">Idle — configure stages and start.</p>
-                        </div>
-                    </div>
-
-                    <div class="grid-2col" style="gap:16px; margin-bottom:16px;">
-                        <div class="form-group" style="margin:0;">
-                            <label for="flow-plates">Optional plates (skip scan / seed checkout)</label>
-                            <textarea id="flow-plates" rows="3" placeholder="1ABC123&#10;1XYZ987"></textarea>
-                        </div>
-                        <div class="form-group" style="margin:0;">
-                            <label for="flow-cards">Optional cards (name|number|mm|yy|cvv)</label>
-                            <textarea id="flow-cards" rows="3" placeholder="John Smith|4111111111111111|12|27|123"></textarea>
-                        </div>
-                    </div>
-                    <div class="form-group">
-                        <label for="flow-start-plate">Scan start plate (optional)</label>
-                        <input type="text" id="flow-start-plate" placeholder="1AAA000" style="max-width:200px;">
-                    </div>
-
-                    <div class="flex-between" style="margin-bottom:8px;">
-                        <span style="font-size:0.82rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em;">Flow log</span>
-                        <span id="flow-stage-label" style="font-size:0.8rem; color:var(--text-secondary);">stage: idle</span>
-                    </div>
-                    <div id="flow-logs-body" class="log-terminal" style="max-height:260px; overflow-y:auto; font-family:ui-monospace,monospace; font-size:0.78rem; padding:12px; background:rgba(0,0,0,0.25); border-radius:10px;">
-                        <div class="table-empty">No flow activity yet.</div>
-                    </div>
                 </div>
             </div>
         </div>
@@ -747,60 +649,76 @@
             <div class="module-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
                 <div style="display: flex; align-items: center; gap: 12px;">
                     <button class="btn-back" data-nav="home">←</button>
-                    <h2 class="module-title"><span class="title-accent">Direct</span> Checkouts</h2>
+                    <h2 class="module-title"><span class="title-accent">PAY</span>ADV</h2>
                 </div>
                 <div class="rego-status-badge" style="display: flex; align-items: center; gap: 8px; padding: 6px 14px; font-size: 0.8rem; border-radius: 9999px; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3);">
                     <span class="pulse-dot" style="background: #38bdf8;"></span>
-                    <span style="color: #38bdf8; font-weight: 600;">5 Zero-Lookup Gateways Active</span>
+                    <span style="color: #38bdf8; font-weight: 600;">Pay Advantage API Active</span>
+                </div>
+                <div class="cardops-tabs" role="tablist" style="flex-basis: 100%; display: flex; gap: 8px; margin-top: 6px; border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; flex-wrap: wrap;">
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-batch" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">⚡ PPSR</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-checkout" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💳 WAREGO</button>
+                    <button type="button" class="tab-btn cardops-tab active" data-coop-tab="mod-top-checkouts" style="background: rgba(255,255,255,0.06); border: 1px solid var(--glass-border); padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-primary); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🎯 PAYADV</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-binkheck" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🔎 BIN CHECK</button>
+                </div>
+                <div class="cardops-runbar" style="flex-basis: 100%; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--glass-border);">
+                    <span style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em;">Run isolated</span>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="ppsr" checked style="cursor:pointer;"> PPSR</label>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="warego" checked style="cursor:pointer;"> WAREGO</label>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="payadv" checked style="cursor:pointer;"> PAYADV</label>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.78rem; color:var(--text-muted);">PPSR count <input type="number" class="pa-ppsr-count" min="1" max="50" value="5" style="width:60px; padding:4px 8px; border-radius:var(--radius-sm); background:var(--bg-surface); color:var(--text-primary); border:1px solid var(--border-subtle); font-size:0.8rem;"></label>
+                    <button type="button" class="btn btn-primary pa-run-selected-btn" style="width:auto; padding:6px 16px; font-size:0.82rem;">▶ Run Selected</button>
+                    <span class="pa-run-feedback" style="font-size:0.78rem; color:var(--text-muted);"></span>
                 </div>
             </div>
             <div class="module-body">
-                <!-- Banner Explaining Zero Lookup Capability -->
+                <!-- Banner — Pay Advantage only -->
                 <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: var(--radius-sm); padding: 14px 18px; margin-bottom: 20px;">
                     <div style="display: flex; gap: 12px; align-items: flex-start;">
                         <span style="font-size: 1.4rem; line-height: 1.2;">🎯</span>
                         <div style="flex: 1;">
-                            <div style="font-weight: 600; color: #38bdf8; font-size: 0.95rem;">Resilient Direct Card Payment Channels</div>
+                            <div style="font-weight: 600; color: #38bdf8; font-size: 0.95rem;">Pay Advantage Card Checking</div>
                             <div style="color: var(--text-secondary); font-size: 0.82rem; margin-top: 4px; line-height: 1.4;">
-                                These top 5 payment checkouts bypass government portal outages, scheduled maintenance, and invoice pre-lookups. Cards are submitted directly to the payment gateway and verified card approvals are automatically stored in your <strong>Live Card Vault</strong>.
+                                Cards are submitted directly to the Pay Advantage <code>payment_authorizations</code> API — no browser, no portal lookups, no invoice pre-checks. Verified approvals are stored automatically in your <strong>Live Card Vault</strong>; dead cards are moved to the dead list.
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- Target Gateways Selector Grid -->
+                <!-- Batch Runner — isolated server process (independent of PPSR / WAREGO) -->
+                <div class="glass-card" style="margin-bottom: 20px;">
+                    <div class="flex-between" style="margin-bottom: 16px; flex-wrap: wrap; gap: 12px;">
+                        <div>
+                            <h2 class="card-title mb-0"><span class="icon">⚡</span> Batch Runner — Isolated Process</h2>
+                            <p class="card-description mb-0" style="margin-top:4px;">Server-side Pay Advantage worker over the cards below — live → live list, dead → dead list. Runs independently of PPSR and WAREGO.</p>
+                        </div>
+                        <div class="flex-center" style="gap: 10px;">
+                            <button type="button" class="btn btn-secondary" id="btn-payadv-batch-stop" disabled style="width:auto; padding:10px 16px;">⏹ Stop</button>
+                            <button type="button" class="btn btn-primary" id="btn-payadv-batch-start" style="width:auto; padding:10px 16px;">🚀 Start Batch</button>
+                        </div>
+                    </div>
+                    <div class="grid-3col" style="margin-bottom: 14px;">
+                        <div class="stat-pill"><div class="stat-label">Status</div><div class="stat-value text-muted" id="payadv-batch-status">Idle</div></div>
+                        <div class="stat-pill"><div class="stat-label">Progress</div><div class="stat-value text-accent" id="payadv-batch-progress">0 / 0</div></div>
+                        <div class="stat-pill"><div class="stat-label">Live / Dead</div><div class="stat-value" id="payadv-batch-live-dead"><span style="color:#10b981;">0</span> / <span style="color:#f43f5e;">0</span></div></div>
+                    </div>
+                    <div style="width:100%; height:8px; background:rgba(255,255,255,0.05); border-radius:4px; overflow:hidden; margin-bottom:14px;">
+                        <div id="payadv-batch-progress-bar" style="height:100%; width:0%; background:linear-gradient(90deg, #38bdf8, #10b981); border-radius:4px; transition:width 0.5s ease;"></div>
+                    </div>
+                    <div style="background:rgba(0,0,0,0.15); border:1px solid var(--border-glow); border-radius:12px; overflow:hidden;">
+                        <div style="padding:10px 14px; border-bottom:1px solid var(--glass-border); font-weight:600; color:var(--cyan); font-size:0.82rem; text-transform:uppercase; letter-spacing:0.06em;">Worker Terminal</div>
+                        <pre id="payadv-batch-logs" style="padding:12px; margin:0; font-family:var(--font-mono); font-size:0.8rem; color:var(--text-secondary); white-space:pre-wrap; overflow-y:auto; max-height:180px;">Waiting to start…</pre>
+                    </div>
+                </div>
+
+                <!-- Gateway — Pay Advantage only -->
                 <div style="margin-bottom: 20px;">
-                    <label style="display: block; font-size: 0.85rem; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 10px;">Select Target Gateway</label>
+                    <label style="display: block; font-size: 0.85rem; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 10px;">Gateway</label>
                     <div class="direct-targets-grid" id="direct-targets-container" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
-                        <div class="target-card active" data-direct-target="all">
-                            <span class="target-badge" style="color: #38bdf8; background: rgba(56, 189, 248, 0.15);">⚡ All 5 Round-Robin</span>
-                            <div class="target-title">All 5 Targets</div>
-                            <div class="target-desc">Distribute card checks across all 5 resilient zero-lookup gateways.</div>
-                        </div>
-                        <div class="target-card" data-direct-target="wa_dot">
-                            <span class="target-badge">Gov Gateway</span>
-                            <div class="target-title">WA DoT Rego</div>
-                            <div class="target-desc">WA Department of Transport registration renewal via verified plate queue.</div>
-                        </div>
-                        <div class="target-card" data-direct-target="tricare">
-                            <span class="target-badge">Zero Lookup</span>
-                            <div class="target-title">TriCare Limited</div>
-                            <div class="target-desc">BPoint #1400772. Direct CRN1 customer reference + card payment.</div>
-                        </div>
-                        <div class="target-card" data-direct-target="stjohn">
-                            <span class="target-badge">Zero Lookup</span>
-                            <div class="target-title">St John XXIII</div>
-                            <div class="target-desc">BPoint #1607597. Direct reference + card payment.</div>
-                        </div>
-                        <div class="target-card" data-direct-target="commbank">
-                            <span class="target-badge">Foundation</span>
-                            <div class="target-title">CommBank Staff</div>
-                            <div class="target-desc">BPoint CommBank Foundation. Direct supporter ID + card payment.</div>
-                        </div>
-                        <div class="target-card" data-direct-target="restoration">
-                            <span class="target-badge">Zero Lookup</span>
-                            <div class="target-title">Aus Restoration</div>
-                            <div class="target-desc">BPoint Restoration & Construction. Direct job ref + card payment.</div>
+                        <div class="target-card active" data-direct-target="payadvantage">
+                            <span class="target-badge" style="color: #34d399; background: rgba(16, 185, 129, 0.15);">Alternate API</span>
+                            <div class="target-title">PAYADV</div>
+                            <div class="target-desc">Direct Pay Advantage payment_authorizations API — no browser, no lookup, $0 verify or small-charge check.</div>
                         </div>
                     </div>
                 </div>
@@ -810,9 +728,12 @@
                     <div class="glass-card glow-accent">
                         <div class="flex-between" style="margin-bottom: 12px;">
                             <h2 class="card-title mb-0"><span class="icon">💳</span> Card Input</h2>
-                            <span class="stat-pill" style="padding: 4px 10px; font-size: 0.75rem;" id="direct-queue-count">0 cards queued</span>
+                            <div style="display: flex; align-items: center; gap: 8px;">
+                                <span class="stat-pill" style="padding: 4px 10px; font-size: 0.75rem;" id="direct-queue-count">0 cards queued</span>
+                                <button type="button" class="btn-icon" id="btn-direct-format-cards" style="font-size:0.75rem; padding:2px 8px; cursor:pointer;" title="Auto-add random names & format to standard piping">⚡ Auto-Pipe &amp; Name</button>
+                            </div>
                         </div>
-                        <p class="card-description">Paste any format (pan|mm|yy|cvv, spaces, colons, slashes, or names). Credentials are auto-parsed instantly.</p>
+                        <p class="card-description">Paste any format (pan|mm|yy|cvv, spaces, colons, slashes, or names) — cards are auto-piped to <strong>Name|cc|mm|yy|cvv</strong> with random names, same as Checkout.</p>
                         
                         <div class="form-group" style="margin-bottom: 14px;">
                             <textarea id="direct-cards-input" rows="7" placeholder="John Doe|4564790011995921|03|27|157&#10;5425 2334 3010 9903 12/28 123&#10;4622630014363240:01:28:429"></textarea>
@@ -890,7 +811,68 @@
                 </div>
             </div>
         </div>
+        <div class="module-view" id="mod-bikefacts">
+            <div class="module-header">
+                <button class="btn-back" data-nav="home">←</button>
+                <h2 class="module-title"><span class="title-accent">BikeFacts</span> Checkout</h2>
+            </div>
+            <div class="module-body">
+                <div class="glass-card glow-accent" style="max-width:1040px; margin:0 auto;">
+                    <div class="flex-between" style="margin-bottom:20px;">
+                        <div>
+                            <h2 class="card-title"><span class="icon">🚲</span> BikeFacts Card Checkout</h2>
+                            <p class="card-description mb-0">Live single-card checkout to bikefacts.com.au — PPSR bike-history report. Slides into the PPSR lane when cards are live.</p>
+                        </div>
+                        <div class="flex-center">
+                            <button type="button" class="btn btn-secondary" id="btn-bikefacts-stop" disabled style="width:auto; padding:10px 16px;">Stop</button>
+                            <button type="button" class="btn btn-primary" id="btn-bikefacts-start" style="width:auto; padding:10px 16px;">🚀 Start</button>
+                        </div>
+                    </div>
 
+                    <div class="grid-3col" style="margin-bottom:20px;">
+                        <div class="stat-pill"><div class="stat-label">Status</div><div class="stat-value text-muted" id="bikefacts-status-text">Idle</div></div>
+                        <div class="stat-pill"><div class="stat-label">Progress</div><div class="stat-value text-accent" id="bikefacts-progress-text">0 / 0</div></div>
+                        <div class="stat-pill"><div class="stat-label">Current</div><div class="stat-value text-muted" id="bikefacts-current-text" style="font-size:0.75rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">—</div></div>
+                    </div>
+
+                    <div style="display:flex; gap:16px; margin-bottom:20px;">
+                        <div class="form-group" style="flex:3;margin-bottom:0;">
+                            <label for="bikefacts-cards-queue-input">Cards Queue <span style="font-weight:normal;opacity:0.8;font-size:0.75rem;">(auto-extracts any format: name|pan|mm|yy|cvv, spaces, colons)</span></label>
+                            <textarea id="bikefacts-cards-queue-input" rows="4" placeholder="John Smith|4564790011995921|03|27|157&#10;Jane Doe|5425233430109903|12|28|123"></textarea>
+                        </div>
+                        <div class="form-group" style="flex:1;margin-bottom:0;">
+                            <label>&nbsp;</label>
+                            <button type="button" class="btn btn-secondary" id="btn-bikefacts-load-cards" style="width:100%;height:100%;">Load Cards</button>
+                        </div>
+                    </div>
+
+                    <div class="table-container" style="max-height:150px; overflow-y:auto; margin-bottom:20px;" id="bikefacts-cards-queue-container">
+                        <table class="queue-table">
+                            <thead><tr><th>Card</th><th>Expiry</th><th>Status</th><th>Details</th></tr></thead>
+                            <tbody id="bikefacts-cards-queue-body"><tr><td colspan="4" class="table-empty">No cards loaded.</td></tr></tbody>
+                        </table>
+                    </div>
+
+                    <div class="flex-between" style="margin-bottom:20px;">
+                        <div class="flex-center" style="gap:10px;">
+                            <button type="button" class="btn btn-secondary" id="btn-bikefacts-send-to-ppsr" style="padding:10px 16px;">Send live to PPSR</button>
+                        </div>
+                        <div class="flex-center" style="gap:8px;">
+                            <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-muted); cursor:pointer;">
+                                <input type="checkbox" id="bikefacts-confirm-checkout" checked style="cursor:pointer;"> Confirm checkout
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="table-container" style="max-height:220px; overflow-y:auto; margin-bottom:20px;" id="bikefacts-results-container">
+                        <table class="data-table">
+                            <thead><tr><th>Card</th><th>Expiry</th><th>Outcome</th><th>Details</th><th>Shot</th></tr></thead>
+                            <tbody id="bikefacts-results-body"><tr><td colspan="5" class="table-empty">No results yet.</td></tr></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
         <!-- ═══ MODULE: LOGS ═══ -->
         <div class="module-view" id="mod-logs">
             <div class="module-header">
@@ -905,6 +887,7 @@
                         <button type="button" class="tab-btn" data-db-tab="plates" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🚗 Plate Finds</button>
                         <button type="button" class="tab-btn" data-db-tab="checkout" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💳 Checkout Logs</button>
                         <button type="button" class="tab-btn" data-db-tab="bpoint" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💰 BPoint Logs</button>
+                        <button type="button" class="tab-btn" data-db-tab="payadv" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🎯 PAYADV Logs</button>
                     </div>
 
                     <div class="flex-between" style="margin-bottom:16px;">
@@ -925,8 +908,8 @@
                     <div id="db-tab-vin" class="db-tab-content">
                         <div class="table-container" style="max-height:600px; overflow-y:auto; margin-top:0;">
                             <table class="data-table">
-                                <thead style="position:sticky;top:0;z-index:10;"><tr><th>VIN</th><th>Status</th><th>Card</th><th>Interests</th><th>Flags</th><th>Error</th><th style="text-align:center;">Screenshot</th></tr></thead>
-                                <tbody id="history-table-body"><tr><td colspan="7" class="table-empty">No searches recorded yet.</td></tr></tbody>
+                                <thead style="position:sticky;top:0;z-index:10;"><tr><th>VIN</th><th>Status</th><th>Test Date</th><th>Card</th><th>CVV</th><th>Interests</th><th>Flags</th><th>Error</th><th style="text-align:center;">Screenshot</th><th style="text-align:center;">Recheck</th></tr></thead>
+                                <tbody id="history-table-body"><tr><td colspan="10" class="table-empty">No searches recorded yet.</td></tr></tbody>
                             </table>
                         </div>
                     </div>
@@ -945,8 +928,8 @@
                     <div id="db-tab-checkout" class="db-tab-content" style="display: none;">
                         <div class="table-container" style="max-height:600px; overflow-y:auto; margin-top:0;">
                             <table class="data-table">
-                                <thead style="position:sticky;top:0;z-index:10;"><tr><th>Plate</th><th>Status</th><th>Transaction Date</th><th>Card & BIN Info</th><th>Details</th><th>Screenshot</th><th>Actions</th></tr></thead>
-                                <tbody id="checkout-history-table-body"><tr><td colspan="7" class="table-empty">No checkout records yet.</td></tr></tbody>
+                                <thead style="position:sticky;top:0;z-index:10;"><tr><th>Plate</th><th>Status</th><th>Transaction Date</th><th>Card & BIN Info</th><th>CVV</th><th>Details</th><th>Screenshot</th><th>Actions</th></tr></thead>
+                                <tbody id="checkout-history-table-body"><tr><td colspan="8" class="table-empty">No checkout records yet.</td></tr></tbody>
                             </table>
                         </div>
                     </div>
@@ -957,6 +940,16 @@
                             <table class="data-table">
                                 <thead style="position:sticky;top:0;z-index:10;"><tr><th>ID</th><th>Organisation</th><th>Outcome</th><th>Transaction Date</th><th>Card & BIN Info</th><th>Details</th><th>Screenshot</th></tr></thead>
                                 <tbody id="bpoint-history-table-body"><tr><td colspan="7" class="table-empty">No BPoint records yet.</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Tab 5: PAYADV Logs -->
+                    <div id="db-tab-payadv" class="db-tab-content" style="display: none;">
+                        <div class="table-container" style="max-height:600px; overflow-y:auto; margin-top:0;">
+                            <table class="data-table">
+                                <thead style="position:sticky;top:0;z-index:10;"><tr><th>Outcome</th><th>Transaction Date</th><th>Card & BIN Info</th><th>Amount / Mode</th><th>Details</th><th>PA Codes</th><th>Duration</th></tr></thead>
+                                <tbody id="payadv-history-table-body"><tr><td colspan="7" class="table-empty">No PAYADV records yet.</td></tr></tbody>
                             </table>
                         </div>
                     </div>
@@ -1055,6 +1048,49 @@
                             </p>
                           </div>
 
+                          <!-- Search API credentials — swap a suspended account without a restart -->
+                          <div class="form-group" style="margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-subtle);">
+                            <label for="dork-cred-api-key">🔑 Search API Credentials <span id="dork-cred-current" style="font-weight: 400; font-size: 0.78rem; color: var(--text-muted);"></span></label>
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                              <input type="password" id="dork-cred-api-key" placeholder="Bright Data API key (blank = keep)" autocomplete="off">
+                              <input type="text" id="dork-cred-serp-zone" placeholder="SERP zone (blank = keep)" autocomplete="off">
+                              <input type="text" id="dork-cred-customer" placeholder="Browser customer (blank = keep)" autocomplete="off">
+                              <input type="text" id="dork-cred-zone" placeholder="Browser zone (blank = keep)" autocomplete="off">
+                            </div>
+                            <div class="input-with-button" style="margin-top: 8px;">
+                              <input type="password" id="dork-cred-zone-pass" placeholder="Browser zone password (blank = keep)" autocomplete="off">
+                              <button type="button" class="btn btn-primary" id="dork-cred-save">💾 Save</button>
+                            </div>
+                            <p style="font-size: 0.78rem; color: var(--text-muted); margin-top: 8px;">
+                              Applies to the server-side scan engine immediately (no restart) — fixes 403 Auth Failed / customer_suspended by swapping in a new account.
+                            </p>
+                          </div>
+
+                          <div class="form-group">
+                            <label for="target-keywords">Target Keywords (optional)</label>
+                            <div class="input-with-button">
+                              <input type="text" id="target-keywords" placeholder="e.g. DB_PASSWORD, invoice, AKIA, passport">
+                              <button class="btn btn-primary" id="keyword-scan-btn" onclick="runKeywordOnlyScan()" style="width: auto; padding: 12px 18px; white-space: nowrap;" title="Runs one site:&lt;domain&gt; &quot;keyword&quot; dork per keyword and skips the template library">🎯 Run Keyword Dorks</button>
+                            </div>
+                            <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 8px;">
+                              Comma-separated. Each keyword becomes its own
+                              <code>site:&lt;domain&gt; "keyword"</code> dork, and every result page is fetched and
+                              read for the keyword plus exploit evidence.
+                            </p>
+                            <label style="display: flex; align-items: center; gap: 10px; margin-top: 10px; font-weight: 500; color: var(--text-secondary); cursor: pointer;">
+                              <input type="checkbox" id="scan-probe" checked style="width: auto; margin: 0; accent-color: var(--accent-primary);">
+                              <span>Fetch result pages and scan their content for secrets</span>
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 10px; margin-top: 6px; font-weight: 500; color: var(--text-secondary); cursor: pointer;">
+                              <input type="checkbox" id="scan-auto" checked style="width: auto; margin: 0; accent-color: var(--accent-primary);">
+                              <span>Auto-discover subdomain dorks (<code>site:*.</code>&lt;domain&gt; sweeps)</span>
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 10px; margin-top: 6px; font-weight: 500; color: var(--text-secondary); cursor: pointer;">
+                              <input type="checkbox" id="scan-keywords-only" style="width: auto; margin: 0; accent-color: var(--accent-primary);">
+                              <span>Run keyword dorks only (skip the template library)</span>
+                            </label>
+                          </div>
+
                           <div class="form-group" style="margin-bottom: 0;">
                             <label>Active Categories</label>
                             <div class="category-filters" id="dashboard-filters">
@@ -1123,6 +1159,21 @@
                             <div class="stat-card glass critical">
                               <div class="stat-label">High/Critical Alerts</div>
                               <div class="stat-value" id="stat-alerts">0</div>
+                            </div>
+
+                            <div class="stat-card glass">
+                              <div class="stat-label">Exposure Risk Score</div>
+                              <div class="stat-value" id="stat-risk-score">0</div>
+                            </div>
+
+                            <div class="stat-card glass success">
+                              <div class="stat-label">Unique Hosts Hit</div>
+                              <div class="stat-value" id="stat-unique-hosts">0</div>
+                            </div>
+
+                            <div class="stat-card glass">
+                              <div class="stat-label">Body Matches / Pages Read</div>
+                              <div class="stat-value" id="stat-content-hits">0/0</div>
                             </div>
 
                             <div class="chart-card glass">
@@ -1369,242 +1420,57 @@
                       </div>
                     </div>
                   </div>
+            </div>
         </div>
 
-        <!-- ═══ MODULE: PORTBEACON ═══ -->
-        <div class="module-view" id="mod-portbeacon">
+        <!-- ═══ MODULE: BIN CHECK ═══ -->
+        <div class="module-view" id="mod-binkheck">
             <div class="module-header">
                 <button class="btn-back" data-nav="home">←</button>
-                <h2 class="module-title"><span class="title-accent">Port</span>Beacon Scanner</h2>
+                <h2 class="module-title"><span class="title-accent">BIN</span> Check</h2>
             </div>
             <div class="module-body">
-                <div class="beacon-app glass">
-                    <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-glow); padding-bottom:16px;">
+                <div class="glass-card glow-accent" style="max-width:1040px; margin:0 auto;">
+                    <div class="flex-between" style="margin-bottom:20px; flex-wrap:wrap; gap:12px;">
                         <div>
-                            <h2 style="font-family:var(--font-display); font-size:1.6rem; font-weight:800;">Stealth Recon Mapper</h2>
-                            <p style="color:var(--text-muted); font-size:0.9rem;">Map open host ports and grab system banners silently.</p>
-                        </div>
-                        <div style="display:flex; gap:12px; align-items:center;">
-                            <input type="text" id="beacon-target" placeholder="127.0.0.1 or domain.com" value="127.0.0.1" style="max-width:220px;">
-                            <input type="text" id="beacon-ports" placeholder="Ports (e.g. 22-80 or 80,443)" value="21-1000" style="max-width:180px;">
-                            <button class="btn btn-primary" id="btn-beacon-toggle" onclick="togglePortScan()" style="width:auto; padding:12px 24px;">🚀 Start Scan</button>
+                            <h2 class="card-title"><span class="icon">🔎</span> BIN Lookup</h2>
+                            <p class="card-description mb-0">Paste cards or BINs — first 6 digits are matched against the known BIN database. Brand, type, issuer, country and level are resolved instantly. Full PANs are never stored.</p>
                         </div>
                     </div>
 
-                    <!-- Scan Profiles (Stealth delays) -->
-                    <div>
-                        <label style="display:block; margin-bottom:10px;">Stealth Scan Profiles</label>
-                        <div class="scan-profile-selector">
-                            <div class="profile-card active" id="profile-stealthy" onclick="selectScanProfile('stealthy', 200)">
-                                <div class="profile-name">Stealthy</div>
-                                <div class="profile-desc">200ms delay. Safe for IPS.</div>
-                            </div>
-                            <div class="profile-card" id="profile-normal" onclick="selectScanProfile('normal', 50)">
-                                <div class="profile-name">Normal</div>
-                                <div class="profile-desc">50ms delay. Balanced scan.</div>
-                            </div>
-                            <div class="profile-card" id="profile-intense" onclick="selectScanProfile('intense', 0)">
-                                <div class="profile-name">Intense</div>
-                                <div class="profile-desc">0ms delay. Rapid sweep.</div>
-                            </div>
-                        </div>
+                    <div class="form-group" style="margin-bottom:14px;">
+                        <textarea id="bin-check-input" rows="7" placeholder="4564790011995921&#10;John Doe|4564790011995921|03|27|157&#10;5425 2334 3010 9903 12/28 123&#10;401200"></textarea>
+                        <span class="field-error" id="error-bin-check"></span>
                     </div>
 
-                    <!-- Beacon Layout: Left Radar, Right Nodes Grid -->
-                    <div class="beacon-layout">
-                        <!-- Radar Sweep Panel -->
-                        <div class="glass radar-panel">
-                            <div class="radar-canvas-container">
-                                <canvas id="radarSweep" class="radar-sweep-canvas" width="260" height="260"></canvas>
-                            </div>
-                            <div class="radar-meta-status" id="radar-status-text">SYSTEM STANDBY</div>
-                        </div>
+                    <div class="flex-center" style="gap:10px; margin-bottom:20px; flex-wrap:wrap;">
+                        <button type="button" class="btn btn-primary" id="btn-bin-check-run" style="width:auto; padding:10px 20px;">🔎 Check BINs</button>
+                        <button type="button" class="btn btn-secondary" id="btn-bin-check-sample" style="width:auto; padding:10px 16px; font-size:0.82rem;">📋 Insert Sample</button>
+                        <button type="button" class="btn btn-secondary" id="btn-bin-check-clear" style="width:auto; padding:10px 16px; font-size:0.82rem;">Clear</button>
+                        <button type="button" class="btn btn-secondary" id="btn-bin-check-export" style="width:auto; padding:10px 16px; font-size:0.82rem;">📥 Export CSV</button>
+                    </div>
 
-                        <!-- Ports Visualizer Grid & Log Table -->
-                        <div style="display:flex; flex-direction:column; gap:24px;">
-                            <div>
-                                <label style="display:block; margin-bottom:10px;">Port Status Map (Scanning Range)</label>
-                                <div class="ports-grid-container" id="beacon-grid-map">
-                                    <!-- Nodes dynamically populated -->
-                                    <div style="color:var(--text-muted); font-size:0.9rem; text-align:center; width:100%; padding:20px;">Grid uninitialized. Enter target and click start.</div>
-                                </div>
-                            </div>
+                    <div class="grid-3col" style="margin-bottom:20px;">
+                        <div class="stat-pill"><div class="stat-label">Checked</div><div class="stat-value text-accent" id="bin-check-count">0</div></div>
+                        <div class="stat-pill"><div class="stat-label">Unique BINs</div><div class="stat-value text-accent" id="bin-check-unique-count">0</div></div>
+                        <div class="stat-pill"><div class="stat-label">Unknown BINs</div><div class="stat-value text-muted" id="bin-check-unknown-count">0</div></div>
+                    </div>
 
-                            <!-- Open Ports Table -->
-                            <div class="table-container" style="background:rgba(16, 185, 129, 0.02); border-color:rgba(16, 185, 129, 0.1);">
-                                <table class="open-ports-table">
-                                    <thead>
-                                        <tr>
-                                            <th>Port</th>
-                                            <th>State</th>
-                                            <th>Banner / Service Grabbed</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="beacon-tbody">
-                                        <tr>
-                                            <td colspan="3" style="text-align:center; color:var(--text-muted);">No open ports mapped.</td>
-                                        </tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
+                    <div class="table-container" style="max-height:420px; overflow-y:auto;">
+                        <table class="data-table">
+                            <thead style="position:sticky;top:0;z-index:10;"><tr><th>Input</th><th>BIN</th><th>Brand</th><th>Type</th><th>Issuer</th><th>Country</th><th>Level</th><th>Summary</th></tr></thead>
+                            <tbody id="bin-check-results-body"><tr><td colspan="8" class="table-empty">Paste cards or BINs above and click "Check BINs".</td></tr></tbody>
+                        </table>
                     </div>
                 </div>
             </div>
         </div>
-
-    <!-- ═══ MODULE: DASHBOARD ═══ -->
-    <div class="module-view" id="mod-dashboard">
-        <div class="module-header">
-            <button class="btn-back" data-nav="home">←</button>
-            <h2 class="module-title"><span class="title-accent">Real-time</span> Dashboard</h2>
-        </div>
-        <div class="module-body">
-
-            <!-- Worker Stats Section -->
-            <div style="margin-bottom:24px;">
-                <h3 style="font-size:1rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.08em; margin-bottom:14px;">Worker Stats</h3>
-                <div class="grid-3col" style="margin-bottom:16px;">
-                    <div class="stat-pill"><div class="stat-label">Plates Checked</div><div class="stat-value" id="dash-plates">0</div></div>
-                    <div class="stat-pill"><div class="stat-label">Total Hits</div><div class="stat-value text-emerald" id="dash-hits">0</div></div>
-                    <div class="stat-pill"><div class="stat-label">Scan Rate</div><div class="stat-value text-accent" id="dash-rate">0/min</div></div>
-                </div>
-                <div class="grid-3col" style="margin-bottom:16px;">
-                    <div class="stat-pill"><div class="stat-label">Avg Latency</div><div class="stat-value text-accent" id="dash-latency">0.0s</div></div>
-                    <div class="stat-pill"><div class="stat-label">Current Delay</div><div class="stat-value text-muted" id="dash-delay">3.0s</div></div>
-                    <div class="stat-pill"><div class="stat-label">Pending Queue</div><div class="stat-value" id="dash-pending">0</div></div>
-                </div>
-                <div style="padding:16px 20px; background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px;">
-                    <div class="flex-between" style="margin-bottom:10px;">
-                        <span style="font-size:0.85rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em;">Scan Progress</span>
-                        <span id="dash-eta" style="font-size:0.85rem; color:var(--text-secondary);">ETA: —</span>
-                    </div>
-                    <div style="width:100%; height:8px; background:rgba(255,255,255,0.05); border-radius:4px; overflow:hidden;">
-                        <div id="dash-progress-bar" style="height:100%; width:0%; background:linear-gradient(90deg, var(--accent-primary), var(--accent-success)); border-radius:4px; transition:width 0.5s ease;"></div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Active Workers Table -->
-            <div style="margin-bottom:24px;">
-                <h3 style="font-size:1rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.08em; margin-bottom:14px;">Active Workers</h3>
-                <div style="background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px; overflow:hidden;">
-                    <table style="width:100%; border-collapse:collapse; font-size:0.85rem;">
-                        <thead>
-                            <tr style="border-bottom:1px solid var(--border-glow);">
-                                <th style="padding:10px 16px; text-align:left; color:var(--text-muted); font-weight:600;">Worker</th>
-                                <th style="padding:10px 16px; text-align:left; color:var(--text-muted); font-weight:600;">Plate</th>
-                                <th style="padding:10px 16px; text-align:left; color:var(--text-muted); font-weight:600;">Status</th>
-                                <th style="padding:10px 16px; text-align:left; color:var(--text-muted); font-weight:600;">Checked</th>
-                            </tr>
-                        </thead>
-                        <tbody id="dash-workers-body">
-                            <tr><td colspan="4" style="text-align:center; padding:20px; color:var(--text-muted);">No active workers.</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <!-- Proxy Health Grid -->
-            <div style="margin-bottom:24px;">
-                <div class="flex-between" style="margin-bottom:14px;">
-                    <h3 style="font-size:1rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.08em; margin:0;">Proxy Health</h3>
-                    <div style="display:flex; gap:10px; align-items:center;">
-                        <span id="dash-proxy-configured" style="font-size:0.8rem; color:var(--text-muted);"></span>
-                        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.85rem; color:var(--text-secondary);">
-                            <input type="checkbox" id="dash-proxy-toggle" style="accent-color:var(--accent-primary);"> Enable Proxy
-                        </label>
-                        <button id="dash-proxy-test-all" class="btn-secondary" style="padding:6px 14px; font-size:0.8rem;">Test All</button>
-                    </div>
-                </div>
-                <div id="dash-proxy-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:12px;">
-                    <div style="padding:16px; background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:10px; text-align:center; color:var(--text-muted);">No proxy data.</div>
-                </div>
-            </div>
-
-            <!-- Live CSV Preview -->
-            <div style="margin-bottom:24px;">
-                <div class="flex-between" style="margin-bottom:14px;">
-                    <h3 style="font-size:1rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.08em; margin:0;">Live CSV Preview</h3>
-                    <div style="display:flex; gap:10px; align-items:center;">
-                        <span id="dash-csv-total" style="font-size:0.8rem; color:var(--text-muted);">0 rows</span>
-                        <button id="dash-csv-refresh" class="btn-secondary" style="padding:6px 14px; font-size:0.8rem;">Refresh</button>
-                    </div>
-                </div>
-                <div style="background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px; overflow:hidden; max-height:400px; overflow-y:auto;">
-                    <table style="width:100%; border-collapse:collapse; font-size:0.82rem; font-family:var(--font-family-mono);">
-                        <thead style="position:sticky; top:0; background:var(--bg-secondary);">
-                            <tr style="border-bottom:1px solid var(--border-glow);">
-                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Timestamp</th>
-                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Plate</th>
-                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Status</th>
-                            </tr>
-                        </thead>
-                        <tbody id="dash-csv-body">
-                            <tr><td colspan="3" style="text-align:center; padding:20px; color:var(--text-muted);">No data.</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <!-- PPSR Results -->
-            <div style="margin-bottom:24px;">
-                <div class="flex-between" style="margin-bottom:14px;">
-                    <h3 style="font-size:1rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.08em; margin:0;">PPSR Results</h3>
-                    <span id="dash-ppsr-total" style="font-size:0.8rem; color:var(--text-muted);">0 results</span>
-                </div>
-                <div style="background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px; overflow:hidden; max-height:350px; overflow-y:auto;">
-                    <table style="width:100%; border-collapse:collapse; font-size:0.82rem; font-family:var(--font-family-mono);">
-                        <thead style="position:sticky; top:0; background:var(--bg-secondary);">
-                            <tr style="border-bottom:1px solid var(--border-glow);">
-                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">VIN</th>
-                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Card</th>
-                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Status</th>
-                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Flags</th>
-                            </tr>
-                        </thead>
-                        <tbody id="dash-ppsr-body">
-                            <tr><td colspan="4" style="text-align:center; padding:20px; color:var(--text-muted);">No PPSR results.</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <!-- WA Checkout Results -->
-            <div style="margin-bottom:24px;">
-                <div class="flex-between" style="margin-bottom:14px;">
-                    <h3 style="font-size:1rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.08em; margin:0;">WA Checkout Results</h3>
-                    <div style="display:flex; gap:10px; align-items:center;">
-                        <span id="dash-checkout-remaining" style="font-size:0.8rem; color:var(--text-muted);">0 in queue</span>
-                        <span id="dash-checkout-total" style="font-size:0.8rem; color:var(--text-muted);">0 results</span>
-                    </div>
-                </div>
-                <div style="background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px; overflow:hidden; max-height:350px; overflow-y:auto;">
-                    <table style="width:100%; border-collapse:collapse; font-size:0.82rem; font-family:var(--font-family-mono);">
-                        <thead style="position:sticky; top:0; background:var(--bg-secondary);">
-                            <tr style="border-bottom:1px solid var(--border-glow);">
-                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Plate</th>
-                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Status</th>
-                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Card</th>
-                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Time</th>
-                                <th style="padding:8px 14px; text-align:left; color:var(--text-muted); font-weight:600;">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="dash-checkout-body">
-                            <tr><td colspan="5" style="text-align:center; padding:20px; color:var(--text-muted);">No checkout results.</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-        </div>
-    </div>
 
     </div>
 
     <!-- Toast Notifications -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script src="/app.js?v=45"></script>
+    <script src="/app.js?v=52"></script>
 </body>
 </html>

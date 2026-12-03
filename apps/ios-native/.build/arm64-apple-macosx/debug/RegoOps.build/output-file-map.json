@@ -79,6 +79,13 @@
     "swift-dependencies": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/LogsView.swiftdeps",
     "diagnostics": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/LogsView.dia"
   },
+  "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Modals/AddCardsSheet.swift": {
+    "dependencies": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/AddCardsSheet.d",
+    "object": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/AddCardsSheet.swift.o",
+    "swiftmodule": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/AddCardsSheet~partial.swiftmodule",
+    "swift-dependencies": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/AddCardsSheet.swiftdeps",
+    "diagnostics": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/AddCardsSheet.dia"
+  },
   "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Modals/AuthorizeSheet.swift": {
     "dependencies": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/AuthorizeSheet.d",
     "object": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/AuthorizeSheet.swift.o",
@@ -113,5 +120,12 @@
     "swiftmodule": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/RegoView~partial.swiftmodule",
     "swift-dependencies": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/RegoView.swiftdeps",
     "diagnostics": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/RegoView.dia"
+  },
+  "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/DerivedSources/resource_bundle_accessor.swift": {
+    "dependencies": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/resource_bundle_accessor.d",
+    "object": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/resource_bundle_accessor.swift.o",
+    "swiftmodule": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/resource_bundle_accessor~partial.swiftmodule",
+    "swift-dependencies": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/resource_bundle_accessor.swiftdeps",
+    "diagnostics": "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/resource_bundle_accessor.dia"
   }
 }

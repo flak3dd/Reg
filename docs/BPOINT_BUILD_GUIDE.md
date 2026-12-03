@@ -189,6 +189,16 @@ The page structure differs from the expected BPoint layout. Screenshot is saved 
 
 The script clicks the checkbox. If an image challenge is shown, it cannot be solved without an external service or manual intervention.
 
+### Status stuck on "Running" / Start button greyed out
+
+Fixed. `/api/bpoint/status` used to let the on-disk snapshot override the live process check, so a run that crashed (or a server restart) left `is_running: true` in `data/bpoint_status.json` and the dashboard never left "Running". The endpoint now merges the snapshot with the spawned-process table (`shapeBpointStatus`): the process table decides `is_running`/`current`, the file only supplies the last totals, results and log tail.
+
+The checkout script also installs `SIGINT`/`SIGTERM` handlers that mark the status file stopped before exiting.
+
+### Stop does not stop the run
+
+Fixed. Children are spawned `detached` (POSIX) and `POST /api/bpoint/stop` signals the whole process group (`npx` → `tsx` → `node` → Chromium) with `SIGINT`, escalating to `SIGKILL` after 5s. Previously only the npm wrapper received the signal, the real worker survived and two runs then overwrote the same status/results files.
+
 ## Development
 
 ### Type checking

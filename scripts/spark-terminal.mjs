@@ -288,6 +288,9 @@ class SparkTerminal {
     console.log(`${C.reset}`);
     console.log(`${C.dim}  ───────────────────────────────────────────────────────────────────────────────${C.reset}`);
     console.log(`  ${C.bold}DGX Spark Host:${C.reset}  ${C.cyan}${this.sparkAlias}${C.reset} (Direct LAN: ${C.brightGreen}${this.connectedHost}:${this.port}${C.reset})`);
+    if (this.sparkWorkspaceDir) {
+      console.log(`  ${C.bold}Spark Workspace:${C.reset} ${C.brightCyan}${this.sparkWorkspaceDir}${C.reset}`);
+    }
     
     const liveTag = this.liveServedModel ? `${C.brightGreen}● LIVE${C.reset}` : `${C.red}○ OFFLINE${C.reset}`;
     console.log(`  ${C.bold}Active Model:${C.reset}    ${C.brightGreen}${C.bold}${this.activeModel.name}${C.reset} [${C.yellow}${this.activeModel.id}${C.reset}] (${this.activeModel.tier} · ${this.activeModel.ctx}) ${liveTag}`);
@@ -303,7 +306,20 @@ class SparkTerminal {
     }
 
     console.log(`${C.dim}  ───────────────────────────────────────────────────────────────────────────────${C.reset}`);
-    console.log(`  ${C.dim}Commands: ${C.cyan}/m${C.dim} · ${C.cyan}/agent${C.dim} · ${C.cyan}/bash${C.dim} · ${C.cyan}/spark-bash${C.dim} · ${C.cyan}/pty${C.dim} · ${C.cyan}/ctx${C.dim} · ${C.cyan}/workspace${C.dim} · ${C.cyan}/help${C.reset}\n`);
+    console.log(`${C.dim}Commands: ${C.cyan}/m${C.dim} · ${C.cyan}/agent${C.dim} · ${C.cyan}/bash${C.dim} · ${C.cyan}/spark-bash${C.dim} · ${C.cyan}/pty${C.dim} · ${C.cyan}/ctx${C.dim} · ${C.cyan}/workspace${C.dim} · ${C.cyan}/help${C.reset}\n`);
+  }
+
+  // --- New Chat & Workspace Lifecycle ---
+
+  async resetChatSession() {
+    this.conversation = [];
+    this.ctxFiles = [];
+    this.pendingImages = [];
+    this._editStack = [];
+    await this.spawnSparkWorkspace({ notify: false });
+    await this.printBanner();
+    console.log(`${C.brightGreen}✔ New chat initialized with completely fresh workspace:${C.reset}`);
+    console.log(`  ${C.bold}Spark Workspace:${C.reset} ${C.brightCyan}${this.sparkWorkspaceDir}${C.reset} ${C.dim}(on ${this.sparkAlias})${C.reset}\n`);
   }
 
   // --- Local filesystem (Mac / client machine) ---
@@ -933,8 +949,26 @@ class SparkTerminal {
 
               try {
                 const parsed = JSON.parse(jsonStr);
-                const delta = parsed.choices?.[0]?.delta?.content || '';
+                const deltaObj = parsed.choices?.[0]?.delta || {};
+                const reasoningDelta = deltaObj.reasoning_content || '';
+                const delta = deltaObj.content || '';
+
+                if (reasoningDelta) {
+                  tokenCount++;
+                  ensureHeader();
+                  if (!inThinkTag) {
+                    inThinkTag = true;
+                    process.stdout.write(`\n${C.brightMagenta}${C.bold}💭 Thinking:${C.reset}\n${C.dim}${C.italic}`);
+                  }
+                  process.stdout.write(reasoningDelta);
+                }
+
                 if (!delta) continue;
+
+                if (inThinkTag && !delta.includes('<think>') && !delta.includes('</think>')) {
+                  inThinkTag = false;
+                  process.stdout.write(`${C.reset}\n\n`);
+                }
 
                 tokenCount++;
                 fullResponse += delta;
@@ -943,17 +977,17 @@ class SparkTerminal {
                 // Handle <think> reasoning tags
                 if (delta.includes('<think>')) {
                   inThinkTag = true;
-                  process.stdout.write(`${C.dim}${C.italic}\n[Reasoning]\n`);
+                  process.stdout.write(`\n${C.brightMagenta}${C.bold}💭 Thinking:${C.reset}\n${C.dim}${C.italic}`);
                   continue;
                 }
                 if (delta.includes('</think>')) {
                   inThinkTag = false;
-                  process.stdout.write(`\n[/Reasoning]\n${C.reset}`);
+                  process.stdout.write(`${C.reset}\n\n`);
                   continue;
                 }
 
                 if (inThinkTag) {
-                  process.stdout.write(`${C.dim}${delta}${C.reset}`);
+                  process.stdout.write(`${C.dim}${C.italic}${delta}${C.reset}`);
                 } else {
                   process.stdout.write(delta);
                 }
@@ -1020,6 +1054,7 @@ class SparkTerminal {
       this.systemPrompt +
       '\n\nYou are in AGENT MODE with tools: bash, spark_bash, read, write, edit, ls. ' +
       'Always call tools for real side effects. NEVER invent stdout, file contents, or command results. ' +
+      (this.sparkWorkspaceDir ? `\nRemote spark workspace directory: ${this.sparkWorkspaceDir} (spark_bash executes inside this directory). ` : '') +
       'If a tool fails, report the real error.';
 
     let modelToSend = this.activeModel.id;
@@ -1086,6 +1121,22 @@ class SparkTerminal {
       const msg = data.choices?.[0]?.message;
       if (!msg) return lastText;
 
+      // 1. Display reasoning_content if provided by model (e.g. DeepSeek-R1 / Qwen thinking)
+      if (msg.reasoning_content) {
+        console.log(`\n${C.brightMagenta}${C.bold}💭 Thinking / Reasoning Process:${C.reset}`);
+        const reasoningLines = String(msg.reasoning_content).trim().split('\n');
+        for (const rLine of reasoningLines) {
+          console.log(`  ${C.dim}${C.italic}${rLine}${C.reset}`);
+        }
+      }
+
+      // 2. Display embedded <think> blocks if present in content
+      const thinkMatch = (msg.content || '').match(/<think>([\s\S]*?)<\/think>/);
+      if (thinkMatch) {
+        console.log(`\n${C.brightMagenta}${C.bold}💭 Thinking / Reasoning Process:${C.reset}`);
+        thinkMatch[1].trim().split('\n').forEach((l) => console.log(`  ${C.dim}${C.italic}${l}${C.reset}`));
+      }
+
       const toolCalls = msg.tool_calls || [];
       if (toolCalls.length) {
         this.conversation.push({
@@ -1093,16 +1144,73 @@ class SparkTerminal {
           content: msg.content || null,
           tool_calls: toolCalls,
         });
-        process.stdout.write(`\n${C.brightCyan}${C.bold}agent tools:${C.reset}\n`);
-        for (const tc of toolCalls) {
+
+        // 3. Display agent's working plan / rationale before executing tools
+        const planText = (msg.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+        if (planText) {
+          console.log(`\n${C.cyan}${C.bold}💡 Agent Plan:${C.reset} ${C.white}${planText}${C.reset}`);
+        }
+
+        // 4. Detailed working steps for each tool call
+        console.log(`\n${C.brightYellow}${C.bold}⚡ Working [Round ${round + 1}] — Executing ${toolCalls.length} tool action${toolCalls.length > 1 ? 's' : ''}:${C.reset}`);
+        for (let i = 0; i < toolCalls.length; i++) {
+          const tc = toolCalls[i];
           const name = tc.function?.name || '?';
-          const args = tc.function?.arguments || '{}';
-          console.log(`${C.dim}  → ${name}(${args.slice(0, 160)})${C.reset}`);
-          const toolSpin = createThinkingSpinner(`Running ${name}`, { color: C.yellow });
+          const rawArgs = tc.function?.arguments || '{}';
+          let parsedArgs = {};
+          try { parsedArgs = JSON.parse(rawArgs); } catch {}
+
+          let actionDesc = `${name}(${rawArgs.slice(0, 100)})`;
+          if (name === 'spark_bash') {
+            actionDesc = `[DGX Spark] $ ${parsedArgs.cmd || rawArgs}`;
+          } else if (name === 'bash') {
+            actionDesc = `[Mac Local] $ ${parsedArgs.cmd || rawArgs}`;
+          } else if (name === 'read') {
+            actionDesc = `Read ${parsedArgs.path} ${parsedArgs.start ? `(from line ${parsedArgs.start})` : ''}`;
+          } else if (name === 'write') {
+            actionDesc = `Write ${parsedArgs.path} (${Buffer.byteLength(String(parsedArgs.content || ''))} bytes)`;
+          } else if (name === 'edit') {
+            actionDesc = `Edit ${parsedArgs.path} ("${String(parsedArgs.old || '').slice(0, 30)}" ➔ "${String(parsedArgs.new || '').slice(0, 30)}")`;
+          } else if (name === 'ls') {
+            actionDesc = `List ${parsedArgs.path || '.'}`;
+          }
+
+          console.log(`  ${C.brightCyan}[${i + 1}/${toolCalls.length}]${C.reset} ${C.bold}${name}:${C.reset} ${C.dim}${actionDesc}${C.reset}`);
+
+          const tStart = Date.now();
+          const toolSpin = createThinkingSpinner(`  Running ${name}`, { color: C.yellow });
           toolSpin.start();
-          const result = await this.runAgentTool(name, args);
+          const result = await this.runAgentTool(name, rawArgs);
           toolSpin.stop(true);
-          console.log(`${C.dim}  ← ${String(result).slice(0, 240)}${C.reset}`);
+          const durationMs = Date.now() - tStart;
+
+          let parsedRes = null;
+          try { parsedRes = JSON.parse(result); } catch {}
+
+          if (parsedRes && parsedRes.ok) {
+            console.log(`  ${C.green}✔ Completed in ${durationMs}ms${C.reset}`);
+            if (parsedRes.stdout) {
+              const outLines = parsedRes.stdout.trim().split('\n');
+              const preview = outLines.slice(0, 4).map((l) => `    ${C.dim}│ ${l}${C.reset}`).join('\n');
+              console.log(preview);
+              if (outLines.length > 4) {
+                console.log(`    ${C.dim}└── … (${outLines.length} lines output)${C.reset}`);
+              }
+            } else if (parsedRes.lines != null) {
+              console.log(`    ${C.dim}│ Read ${parsedRes.lines} lines from ${parsedRes.path}${C.reset}`);
+            } else if (parsedRes.bytes != null) {
+              console.log(`    ${C.dim}│ Wrote ${parsedRes.bytes} bytes to ${parsedRes.path}${C.reset}`);
+            } else if (parsedRes.replacements != null) {
+              console.log(`    ${C.dim}│ Replaced ${parsedRes.replacements} occurrence(s)${C.reset}`);
+            } else if (parsedRes.entries) {
+              const preview = parsedRes.entries.slice(0, 6).map((e) => e.name + (e.type === 'dir' ? '/' : '')).join(', ');
+              console.log(`    ${C.dim}│ ${parsedRes.entries.length} items: ${preview}${parsedRes.entries.length > 6 ? '…' : ''}${C.reset}`);
+            }
+          } else {
+            const errMsg = parsedRes?.error || parsedRes?.stderr || 'Tool execution failed';
+            console.log(`  ${C.red}✖ Failed in ${durationMs}ms: ${errMsg}${C.reset}`);
+          }
+
           this.conversation.push({
             role: 'tool',
             tool_call_id: tc.id,
@@ -1112,9 +1220,12 @@ class SparkTerminal {
         continue;
       }
 
-      lastText = msg.content || '';
+      // 5. Final response
+      let cleanAnswer = (msg.content || '');
+      cleanAnswer = cleanAnswer.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+      lastText = cleanAnswer || msg.content || '';
       this.conversation.push({ role: 'assistant', content: lastText });
-      process.stdout.write(`\n${C.brightCyan}${C.bold}${this.activeModel.name} (agent):${C.reset} `);
+      process.stdout.write(`\n${C.brightCyan}${C.bold}🤖 ${this.activeModel.name} (agent):${C.reset}\n`);
       process.stdout.write(lastText);
       console.log(`\n\n${C.dim}───────────────────────────────────────────────────────────────────────────────${C.reset}\n`);
       return lastText;
@@ -1212,7 +1323,8 @@ class SparkTerminal {
       console.log(`${C.dim}Type '/status' to re-probe or '/deploy qwen' to start container.${C.reset}`);
     }
 
-    await this.printBanner();
+    // Every new chat = completely new workspace dir on Spark
+    await this.resetChatSession();
 
     while (true) {
       const promptText = `${C.brightGreen}[${this.activeModel.name}]${C.reset}${C.cyan} ❯ ${C.reset}`;
@@ -1293,9 +1405,9 @@ class SparkTerminal {
 
           case 'c':
           case 'clear':
-            this.conversation = [];
-            await this.printBanner();
-            console.log(`${C.green}✔ Conversation reset.${C.reset}\n`);
+          case 'new':
+          case 'reset':
+            await this.resetChatSession();
             break;
 
           case 'image':
@@ -1357,7 +1469,7 @@ class SparkTerminal {
 
           case 'workspace':
           case 'ws':
-            this.cmdWorkspace(argStr);
+            await this.cmdWorkspace(argStr);
             break;
 
           case 'journal':
@@ -1407,7 +1519,7 @@ class SparkTerminal {
             console.log(`  ${C.cyan}/gpu${C.reset}                  Inspect GB10 VRAM, load, and temperature`);
             console.log(`  ${C.cyan}/status${C.reset}               Probe endpoints on Spark (:8000, :7860)`);
             console.log(`  ${C.cyan}/sys [prompt]${C.reset}          View or update system prompt`);
-            console.log(`  ${C.cyan}/c, /clear${C.reset}             Clear screen and reset context`);
+            console.log(`  ${C.cyan}/c, /clear, /new${C.reset}       Clear screen, reset context & spawn new Spark workspace`);
             console.log(`  ${C.cyan}/image <prompt>${C.reset}        Generate image via Spark Bridge (:7860)`);
             console.log(`  ${C.bold}Local shell (this Mac):${C.reset}`);
             console.log(`  ${C.cyan}!<command>${C.reset}              Run bash in local cwd`);
@@ -1427,10 +1539,10 @@ class SparkTerminal {
             console.log(`  ${C.cyan}/editall <path> -- a => b${C.reset} Replace all`);
             console.log(`  ${C.bold}Upgrades:${C.reset}`);
             console.log(`  ${C.cyan}/agent on|off${C.reset}          Tool loop (bash/read/write/edit/ssh)`);
-            console.log(`  ${C.cyan}/workspace [path|here]${C.reset} Session root (no /cd lock)`);
+            console.log(`  ${C.cyan}/workspace [new|here|<path>]${C.reset} Local & remote Spark workspaces`);
             console.log(`  ${C.cyan}/journal [n]${C.reset}            Command journal`);
             console.log(`  ${C.cyan}/undo${C.reset}                  Undo last edit/write/patch`);
-            console.log(`  ${C.cyan}/spark-bash <cmd>${C.reset}      Remote bash via ssh flak3dd`);
+            console.log(`  ${C.cyan}/spark-bash <cmd>${C.reset}      Remote bash in active Spark workspace`);
             console.log(`  ${C.cyan}/pty${C.reset}                   Interactive PTY shell`);
             console.log(`  ${C.cyan}/patch <file>${C.reset}           Apply unified diff`);
             console.log(`  ${C.cyan}/ctx add|drop|show|clear${C.reset} Pin files into chat (no token budget)`);

@@ -1,34 +1,44 @@
 /**
  * Full Payment Flow orchestrator
  *
- * Chains every payment-related subsystem into one pipeline:
- *   SCAN (rego finder) → CHECKOUT (WA / BPOINT iframe) → BRIDGE
- *     → BPOINT multi-biller (live vault) → PPSR prep (dead cards) → COMPLETE
+ * Card-checking pipeline with live/dead routing:
+ *   PAYADV (Pay Advantage API check) — live cards are saved to the live list
+ *     (vault) in the same step; dead cards are moved to the dead list
+ *     (ppsr/input_cards.txt) for the next stage.
+ *   → PPSR (dead-card list prep for $2 confirmation searches)
+ *   → WAREGO (WA rego checkout running on the live list)
+ *   → COMPLETE
  *
- * Classification, screenshots, vault routing, and PPSR dead-card dump stay
- * inside the existing modules (seams / checkout / bpoint). This module only
- * sequences them and exposes unified status for the dashboard.
+ * Classification, screenshots and WA checkout mechanics stay inside the
+ * existing modules; this orchestrator sequences them and exposes status.
  */
 
 import fs from 'fs';
 import path from 'path';
+import { capCardholderName, extractCardsFromText } from './checkout_helpers.js';
+import { checkCardWithPayAdvantage } from './payadvantage_checkout.js';
 
 export type FlowStageId =
   | 'idle'
-  | 'scan'
-  | 'checkout'
-  | 'bridge'
-  | 'bpoint'
+  | 'payadv'
   | 'ppsr'
+  | 'warego'
   | 'complete'
   | 'error'
   | 'stopped';
 
 export interface PaymentFlowStageFlags {
-  scan: boolean;
-  checkout: boolean;
-  bpoint: boolean;
+  payadv: boolean;
   ppsr: boolean;
+  warego: boolean;
+}
+
+export interface FlowCard {
+  card_number: string;
+  mm: string;
+  yy: string;
+  cvv: string;
+  cardholder_name: string;
 }
 
 export interface PaymentFlowConfig {
@@ -42,7 +52,7 @@ export interface PaymentFlowConfig {
   startPlate: string | null;
   /** Plates to force into checkout queue (newline or comma separated). Empty = use hits / store. */
   plates: string;
-  /** Cards for checkout queue (name|number|mm|yy|cvv lines). Empty = use existing card queue. */
+  /** Cards for the card queue (name|number|mm|yy|cvv lines). Empty = use existing queue. */
   cards: string;
 }
 
@@ -60,6 +70,8 @@ export interface PaymentFlowCounts {
   vault_cards: number;
   ppsr_dead_cards: number;
   bpoint_results: number;
+  payadv_approved: number;
+  payadv_declined: number;
 }
 
 export interface PaymentFlowStatus {
@@ -83,15 +95,21 @@ export interface PaymentFlowDeps {
   isProcessRunning: (key: string) => boolean;
   startScript: (key: string, cmd: string, args: string[]) => { success: boolean; message?: string };
   stopScript: (key: string) => { success: boolean; message?: string };
+  TSX: string;
+
   /** Load plates into plate_store queue used by checkout. */
   saveQueue: (plates: string[], source?: 'manual' | 'history' | 'retest' | 'import') => void;
   getQueue: () => string[];
   broadcast?: (msg: unknown) => void;
   now?: () => Date;
+  /** Card checker used by the PAYADV stage. Default: Pay Advantage API. */
+  checkCard?: (card: FlowCard) => Promise<{ outcome: string; details?: string }>;
+  /** Tick interval ms (default 2000; tests use faster loops). */
+  tickMs?: number;
 }
 
 const DEFAULT_CONFIG: PaymentFlowConfig = {
-  stages: { scan: true, checkout: true, bpoint: true, ppsr: true },
+  stages: { payadv: true, ppsr: true, warego: true },
   term: 12,
   headless: true,
   regoWorkers: 3,
@@ -107,32 +125,26 @@ function iso(d: Date): string {
   return d.toISOString();
 }
 
-function parseCardLines(raw: string): any[] {
-  const cards: any[] = [];
-  for (const line of String(raw || '').split(/\r?\n/)) {
-    const t = line.trim();
-    if (!t || t.startsWith('#')) continue;
-    // name|number|mm|yy|cvv  OR  number|mm|yy|cvv  OR space-separated
-    const parts = t.includes('|') ? t.split('|').map((p) => p.trim()) : t.split(/\s+/);
-    if (parts.length >= 5) {
-      cards.push({
-        cardholder_name: parts[0],
-        card_number: parts[1].replace(/\s/g, ''),
-        mm: parts[2].padStart(2, '0'),
-        yy: parts[3].slice(-2),
-        cvv: parts[4],
-      });
-    } else if (parts.length >= 4) {
-      cards.push({
-        cardholder_name: 'Unknown',
-        card_number: parts[0].replace(/\s/g, ''),
-        mm: parts[1].padStart(2, '0'),
-        yy: parts[2].slice(-2),
-        cvv: parts[3],
-      });
-    }
-  }
-  return cards;
+/** Map legacy stage flags (scan/checkout/bpoint) onto the new pipeline. */
+function normalizeStages(raw: any): PaymentFlowStageFlags {
+  const r = raw || {};
+  return {
+    payadv: r.payadv ?? true,
+    ppsr: r.ppsr ?? true,
+    warego: r.warego ?? r.checkout ?? true,
+  };
+}
+
+function parseCardLines(raw: string): FlowCard[] {
+  // Auto-extract name|number|mm|yy|cvv from any pasted text: labeled dumps,
+  // PANs glued to order IDs, pipe/comma/space/tab formats, multiple cards per line.
+  return extractCardsFromText(String(raw || '')).map((c) => ({
+    cardholder_name: c.cardholder_name,
+    card_number: c.card_number,
+    mm: c.expiry_month,
+    yy: c.expiry_year,
+    cvv: c.cvv,
+  }));
 }
 
 function parsePlates(raw: string): string[] {
@@ -181,6 +193,19 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
   let tickTimer: ReturnType<typeof setInterval> | null = null;
   let state: PaymentFlowStatus = loadStatus();
 
+  /** Card checker used by the PAYADV stage (default: Pay Advantage API). */
+  const checkCard: (card: FlowCard) => Promise<{ outcome: string; details?: string }> =
+    deps.checkCard ??
+    (async (card) => {
+      const res = await checkCardWithPayAdvantage(
+        `${card.cardholder_name}|${card.card_number}|${card.mm}|${card.yy}|${card.cvv}`
+      );
+      return { outcome: res.outcome, details: res.details };
+    });
+
+  /** Live tally of the in-process PAYADV job (drives stage progress messages). */
+  let payadvJob = { active: false, done: 0, total: 0, approved: 0, declined: 0, errors: 0 };
+
   function now(): Date {
     return deps.now ? deps.now() : new Date();
   }
@@ -200,7 +225,7 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
       config: {
         ...DEFAULT_CONFIG,
         ...(saved.config || {}),
-        stages: { ...DEFAULT_CONFIG.stages, ...(saved.config?.stages || {}) },
+        stages: normalizeStages(saved.config?.stages),
       },
       history: Array.isArray(saved.history) ? saved.history.slice(-50) : [],
       counts: {
@@ -211,6 +236,8 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
         vault_cards: 0,
         ppsr_dead_cards: 0,
         bpoint_results: 0,
+        payadv_approved: 0,
+        payadv_declined: 0,
         ...(saved.counts || {}),
       },
       logs: Array.isArray(saved.logs) ? saved.logs.slice(-MAX_LOGS) : [],
@@ -258,6 +285,9 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
       else if (s === 'FAILED' || s === 'SUBMIT_NOT_CONFIRMED') failed++;
     }
     state.counts = {
+      // PAYADV tallies are runtime job counters — carried across refreshes.
+      payadv_approved: state.counts.payadv_approved,
+      payadv_declined: state.counts.payadv_declined,
       plates_queued: deps.getQueue().length,
       rego_hits: Number(rego.hits_count || 0) || countLines(waHitsTxt),
       checkout_success: success,
@@ -274,43 +304,132 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
       mm: c.mm || c.expiry_month,
       yy: c.yy || c.expiry_year,
       cvv: c.cvv || c.csc || '',
-      cardholder_name: c.cardholder_name || c.holderName || c.name || 'Unknown',
+      cardholder_name: capCardholderName(c.cardholder_name || c.holderName || c.name || 'Unknown'),
     }));
     fs.writeFileSync(cardQueueFile, JSON.stringify(mapped, null, 2));
   }
 
-  function exportVaultToBpoint(): number {
-    const vault = safeJsonRead<any[]>(vaultFile, []);
-    if (!Array.isArray(vault) || vault.length === 0) return 0;
-    const lines = ['# BPoint Cards Queue (from live vault via payment-flow)', '# Format: name|number|mm|yy|cvv'];
-    for (const c of vault) {
-      const num = String(c.card_number || '').replace(/\s/g, '');
-      if (num.length < 13) continue;
-      const holder = String(c.cardholder_name || 'Unknown').replace(/\|/g, '/');
-      const mm = String(c.expiry_month || c.mm || '').padStart(2, '0');
-      const yy = String(c.expiry_year || c.yy || '').slice(-2);
-      const cvv = String(c.cvv || '');
-      lines.push(`${holder}|${num}|${mm}|${yy}|${cvv}`);
-    }
-    const dir = path.dirname(bpointQueueFile);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(bpointQueueFile, lines.join('\n') + '\n');
-    return lines.length - 2;
-  }
+  // ─── Live / dead list routing ────────────────────────────────────────────
 
-  function startScan(): boolean {
-    // rego_finder.py supports --start, --plate, --workers (maxHits enforced by orchestrator tick)
-    const args = ['ppsr/rego_finder.py', '--start', '--workers', String(state.config.regoWorkers || 3)];
-    if (state.config.startPlate) args.push('--plate', String(state.config.startPlate));
-    const r = deps.startScript('rego_finder', 'python3', args);
-    if (!r.success) {
-      state.last_error = r.message || 'Failed to start scan';
-      return false;
-    }
+  /** Append a live card to the live list (vault). Returns true when added. */
+  function appendToVault(card: FlowCard): boolean {
+    const vault = safeJsonRead<any[]>(vaultFile, []);
+    if (vault.some((c) => c.card_number === card.card_number)) return false;
+    vault.push({
+      card_number: card.card_number,
+      card_last4: card.card_number.slice(-4),
+      expiry_month: String(card.mm).padStart(2, '0'),
+      expiry_year: String(card.yy).slice(-2),
+      cvv: card.cvv || '',
+      cardholder_name: capCardholderName(card.cardholder_name || 'Cardholder'),
+      source_plate: 'FLOW_PAYADV',
+      verified_at: iso(now()),
+      details: 'Payment flow PAYADV check — live',
+    });
+    try {
+      if (!fs.existsSync(deps.dataDir)) fs.mkdirSync(deps.dataDir, { recursive: true });
+      fs.writeFileSync(vaultFile, JSON.stringify(vault, null, 2));
+    } catch {}
     return true;
   }
 
-  function startCheckout(): boolean {
+  /** Append a dead card to the dead list (ppsr/input_cards.txt). Returns true when added. */
+  function appendToDeadList(card: FlowCard): boolean {
+    const line = `${card.card_number}|${String(card.mm).padStart(2, '0')}|${String(card.yy).slice(-2)}|${card.cvv || ''}`;
+    let existing: string[] = [];
+    try {
+      existing = fs.existsSync(ppsrCardsFile)
+        ? fs.readFileSync(ppsrCardsFile, 'utf8').split('\n').filter(Boolean)
+        : [];
+    } catch {}
+    if (existing.some((l) => l.trim() === line)) return false;
+    try {
+      fs.appendFileSync(ppsrCardsFile, line + '\n');
+    } catch {}
+    return true;
+  }
+
+  /** Cards for the PAYADV stage: explicit config → WA card queue → shared BPoint queue. */
+  function collectPayadvCards(): { cards: FlowCard[]; source: string } {
+    const fromConfig = parseCardLines(state.config.cards);
+    if (fromConfig.length > 0) return { cards: fromConfig, source: 'config' };
+    const waQueue = safeJsonRead<any[]>(cardQueueFile, []);
+    if (Array.isArray(waQueue) && waQueue.length > 0) {
+      const cards = waQueue
+        .filter((c) => c && c.card_number)
+        .map((c) => ({
+          card_number: String(c.card_number),
+          mm: String(c.mm || ''),
+          yy: String(c.yy || ''),
+          cvv: String(c.cvv || ''),
+          cardholder_name: String(c.cardholder_name || 'Cardholder'),
+        }));
+      if (cards.length > 0) return { cards, source: 'WA card queue' };
+    }
+    try {
+      if (fs.existsSync(bpointQueueFile)) {
+        const shared = parseCardLines(fs.readFileSync(bpointQueueFile, 'utf8'));
+        if (shared.length > 0) return { cards: shared, source: 'shared cards queue' };
+      }
+    } catch {}
+    return { cards: [], source: 'none' };
+  }
+
+  /**
+   * PAYADV stage — in-process job. Checks each card; live → live list,
+   * dead → dead list. The tick loop advances once the job completes.
+   */
+  async function runPayadvStage(cards: FlowCard[]): Promise<void> {
+    payadvJob = { active: true, done: 0, total: cards.length, approved: 0, declined: 0, errors: 0 };
+    try {
+      for (const card of cards) {
+        if (!state.running) break; // stopped mid-stage
+        try {
+          const res = await checkCard(card);
+          if (res.outcome === 'APPROVED') {
+            payadvJob.approved++;
+            state.counts.payadv_approved = payadvJob.approved;
+            appendToVault(card);
+            log(`PAYADV: card ****${card.card_number.slice(-4)} LIVE → saved to live list`);
+          } else if (res.outcome === 'DECLINED') {
+            payadvJob.declined++;
+            state.counts.payadv_declined = payadvJob.declined;
+            appendToDeadList(card);
+            log(`PAYADV: card ****${card.card_number.slice(-4)} DEAD → moved to dead list`);
+          } else {
+            payadvJob.errors++;
+            log(`PAYADV: card ****${card.card_number.slice(-4)} ${res.outcome} (${res.details || 'no details'}) — not routed`);
+          }
+        } catch (e: any) {
+          payadvJob.errors++;
+          log(`PAYADV: card ****${card.card_number.slice(-4)} check failed: ${e?.message || e}`);
+        }
+        payadvJob.done++;
+        state.message =
+          `PAYADV ${payadvJob.done}/${payadvJob.total} — live ${payadvJob.approved} · dead ${payadvJob.declined}` +
+          (payadvJob.errors ? ` · errors ${payadvJob.errors}` : '');
+        persist();
+      }
+      log(
+        `PAYADV stage complete — ${payadvJob.approved} live → live list, ${payadvJob.declined} dead → dead list` +
+          (payadvJob.errors ? `, ${payadvJob.errors} error(s) unrouted` : '')
+      );
+    } finally {
+      payadvJob.active = false;
+    }
+  }
+
+  function runPpsrPrep(): void {
+    const n = countLines(ppsrCardsFile);
+    log(`PPSR dead-card list has ${n} card(s) ready in ppsr/input_cards.txt`);
+    // Soft stage: prepare only. Batch PPSR is interactive; mark ready.
+    state.message = n > 0
+      ? `PPSR dead list ready (${n} card(s)). Open Batch Runner to process.`
+      : 'PPSR dead list empty — no dead cards routed from PAYADV.';
+  }
+
+  /** WAREGO stage — WA rego checkout. Cards: config.cards, else the live list. */
+  function startWarego(): boolean {
     fs.writeFileSync(termFile, JSON.stringify({ term: state.config.term }));
     fs.writeFileSync(headlessFile, JSON.stringify({ headless: !!state.config.headless }));
 
@@ -330,38 +449,34 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
     }
 
     const cards = parseCardLines(state.config.cards);
-    if (cards.length > 0) writeCheckoutCards(cards);
+    if (cards.length > 0) {
+      writeCheckoutCards(cards);
+    } else {
+      // Run WAREGO on the live list the PAYADV stage populated.
+      const vault = safeJsonRead<any[]>(vaultFile, []);
+      const liveCards = (Array.isArray(vault) ? vault : [])
+        .filter((c) => c && c.card_number)
+        .map((c) => ({
+          card_number: String(c.card_number),
+          mm: String(c.expiry_month ?? c.mm ?? ''),
+          yy: String(c.expiry_year ?? c.yy ?? ''),
+          cvv: String(c.cvv || ''),
+          cardholder_name: String(c.cardholder_name || 'Cardholder'),
+        }));
+      if (liveCards.length > 0) {
+        writeCheckoutCards(liveCards);
+        log(`WAREGO: loaded ${liveCards.length} live-list card(s) into the checkout queue`);
+      } else {
+        log('WAREGO: no explicit cards and live list is empty — checkout will use its existing queue');
+      }
+    }
 
-    const r = deps.startScript('checkout', 'npx', ['tsx', 'src/checkout.ts']);
+    const r = deps.startScript('checkout', deps.TSX, ['src/checkout.ts']);
     if (!r.success) {
-      state.last_error = r.message || 'Failed to start checkout';
+      state.last_error = r.message || 'Failed to start WA rego checkout';
       return false;
     }
     return true;
-  }
-
-  function startBpoint(): boolean {
-    const n = exportVaultToBpoint();
-    log(`Exported ${n} live vault card(s) to BPoint queue`);
-    if (n <= 0) {
-      log('No live vault cards — skipping BPoint stage');
-      return false;
-    }
-    const r = deps.startScript('bpoint', 'npx', ['tsx', 'src/bpoint_checkout.ts']);
-    if (!r.success) {
-      state.last_error = r.message || 'Failed to start BPoint';
-      return false;
-    }
-    return true;
-  }
-
-  function runPpsrPrep(): void {
-    const n = countLines(ppsrCardsFile);
-    log(`PPSR dead-card queue has ${n} card(s) ready in ppsr/input_cards.txt`);
-    // Soft stage: prepare only. Batch PPSR is interactive; mark ready.
-    state.message = n > 0
-      ? `PPSR queue ready (${n} dead cards). Open Batch Runner to process.`
-      : 'PPSR queue empty — no dead cards routed from checkout.';
   }
 
   function finish(stage: 'complete' | 'error' | 'stopped', detail: string) {
@@ -380,14 +495,12 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
   }
 
   function advanceFrom(current: FlowStageId) {
-    const order: FlowStageId[] = ['scan', 'checkout', 'bridge', 'bpoint', 'ppsr', 'complete'];
+    const order: FlowStageId[] = ['payadv', 'ppsr', 'warego', 'complete'];
     const flags = state.config.stages;
     const enabled: Record<string, boolean> = {
-      scan: flags.scan,
-      checkout: flags.checkout,
-      bridge: flags.checkout || flags.bpoint, // bridge always if either side needs card handoff
-      bpoint: flags.bpoint,
+      payadv: flags.payadv,
       ppsr: flags.ppsr,
+      warego: flags.warego,
       complete: true,
     };
 
@@ -400,56 +513,38 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
         refreshCounts();
         finish(
           'complete',
-          `Pipeline complete — vault ${state.counts.vault_cards}, dead ${state.counts.ppsr_dead_cards}, checkout ok ${state.counts.checkout_success}`
+          `Pipeline complete — live list ${state.counts.vault_cards}, dead list ${state.counts.ppsr_dead_cards}, checkout ok ${state.counts.checkout_success}`
         );
         return;
       }
       if (!enabled[next]) continue;
 
-      if (next === 'scan') {
-        enterStage('scan', 'Starting plate scan (payment-due finder)');
-        if (!startScan()) {
-          finish('error', state.last_error || 'Scan failed to start');
-          return;
-        }
-        return;
-      }
-      if (next === 'checkout') {
-        enterStage('checkout', 'Starting WA interactive checkout');
-        if (!startCheckout()) {
-          finish('error', state.last_error || 'Checkout failed to start');
-          return;
-        }
-        return;
-      }
-      if (next === 'bridge') {
-        enterStage('bridge', 'Bridging live vault → BPoint / dead cards → PPSR');
-        const n = exportVaultToBpoint();
-        log(`Bridge: ${n} live card(s) → BPoint queue; ${countLines(ppsrCardsFile)} dead → PPSR`);
-        refreshCounts();
-        // Immediate micro-stage — tick will advance next loop
-        return;
-      }
-      if (next === 'bpoint') {
-        enterStage('bpoint', 'Starting BPoint multi-biller verification on live vault');
-        if (!startBpoint()) {
-          // No cards is soft-skip
-          if ((state.last_error || '').includes('Failed')) {
-            finish('error', state.last_error || 'BPoint failed');
-            return;
-          }
-          // skip to next
+      if (next === 'payadv') {
+        enterStage('payadv', 'Checking cards via Pay Advantage (live → live list, dead → dead list)');
+        const { cards, source } = collectPayadvCards();
+        log(`PAYADV card source: ${source} (${cards.length} card(s))`);
+        if (cards.length === 0) {
+          log('No cards to check — skipping PAYADV stage');
           continue;
         }
+        void runPayadvStage(cards); // async; the tick loop advances when done
         return;
       }
       if (next === 'ppsr') {
-        enterStage('ppsr', 'Preparing PPSR dead-card queue');
+        enterStage('ppsr', 'Preparing PPSR dead-card list');
         runPpsrPrep();
         refreshCounts();
         persist();
-        // Auto-complete after prep
+        // Auto-complete after prep — fall through to WAREGO in the same advance
         continue;
+      }
+      if (next === 'warego') {
+        enterStage('warego', 'Starting WA rego checkout on the live list');
+        if (!startWarego()) {
+          finish('error', state.last_error || 'WAREGO failed to start');
+          return;
+        }
+        return;
       }
     }
 
@@ -462,67 +557,14 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
     try {
       refreshCounts();
 
-      if (state.stage === 'scan') {
-        const running = deps.isProcessRunning('rego_finder');
-        const hits = state.counts.rego_hits;
-        const maxHits = state.config.maxHits;
-        if (maxHits > 0 && hits >= maxHits && running) {
-          log(`maxHits (${maxHits}) reached with ${hits} hits — stopping scan`);
-          deps.stopScript('rego_finder');
-          // wait for next tick for process exit
-          persist();
-          return;
-        }
-        if (!running) {
-          // Guard against a stale rego_status.json: if the finder crashed hard (e.g.
-          // TargetClosedError) its `finally` may not have written is_running=false, leaving
-          // the dashboard showing a zombie "scanning" state. The in-memory process Map is
-          // authoritative here, so clear the stale JSON before advancing.
-          try {
-            const regoStatus = safeJsonRead<any>(regoStatusFile, {});
-            const ts = regoStatus?.timestamp ? Date.parse(regoStatus.timestamp) : 0;
-            const stale = regoStatus?.is_running === true && ts > 0 && now().getTime() - ts > 30000;
-            if (stale) {
-              log(`rego_status.json is stale (last update ${regoStatus.timestamp}) — clearing zombie scan flag`);
-              fs.writeFileSync(regoStatusFile, JSON.stringify({ ...regoStatus, is_running: false, stage: 'idle' }, null, 2));
-            }
-          } catch {}
-          log(`Scan finished with ${hits} hit(s)`);
-          advanceFrom('scan');
+      if (state.stage === 'payadv') {
+        if (!payadvJob.active) {
+          // Job finished — hand off to the next stage (PPSR → WAREGO).
+          advanceFrom('payadv');
         } else {
-          state.message = `Scanning… hits=${hits}` + (maxHits > 0 ? `/${maxHits}` : '');
-          persist();
-        }
-        return;
-      }
-
-      if (state.stage === 'checkout') {
-        const running = deps.isProcessRunning('checkout');
-        if (!running) {
-          log(
-            `Checkout finished — success=${state.counts.checkout_success} failed=${state.counts.checkout_failed} vault=${state.counts.vault_cards}`
-          );
-          advanceFrom('checkout');
-        } else {
-          state.message = `Checkout running… queue=${state.counts.plates_queued}`;
-          persist();
-        }
-        return;
-      }
-
-      if (state.stage === 'bridge') {
-        // One-tick bridge already ran export in advanceFrom; move on
-        advanceFrom('bridge');
-        return;
-      }
-
-      if (state.stage === 'bpoint') {
-        const running = deps.isProcessRunning('bpoint');
-        if (!running) {
-          log(`BPoint finished — results=${state.counts.bpoint_results}`);
-          advanceFrom('bpoint');
-        } else {
-          state.message = `BPoint running… results=${state.counts.bpoint_results}`;
+          state.message =
+            `PAYADV ${payadvJob.done}/${payadvJob.total} — live ${payadvJob.approved} · dead ${payadvJob.declined}` +
+            (payadvJob.errors ? ` · errors ${payadvJob.errors}` : '');
           persist();
         }
         return;
@@ -530,6 +572,21 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
 
       if (state.stage === 'ppsr') {
         advanceFrom('ppsr');
+        return;
+      }
+
+      if (state.stage === 'warego') {
+        const running = deps.isProcessRunning('checkout');
+        if (!running) {
+          log(
+            `WAREGO finished — success=${state.counts.checkout_success} failed=${state.counts.checkout_failed} live list=${state.counts.vault_cards}`
+          );
+          advanceFrom('warego');
+        } else {
+          state.message = `WAREGO running… queue=${state.counts.plates_queued}`;
+          persist();
+        }
+        return;
       }
     } catch (e: any) {
       const err = e?.message || String(e);
@@ -544,7 +601,7 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
     }
 
     // Conflict if a manual child is already running
-    for (const key of ['rego_finder', 'checkout', 'bpoint'] as const) {
+    for (const key of ['rego_finder', 'checkout', 'bpoint', 'payadvantage'] as const) {
       if (deps.isProcessRunning(key)) {
         state.last_error = `${key} is already running — stop it before starting Full Flow`;
         state.message = state.last_error;
@@ -556,7 +613,7 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
     const cfg: PaymentFlowConfig = {
       ...DEFAULT_CONFIG,
       ...partial,
-      stages: { ...DEFAULT_CONFIG.stages, ...(partial?.stages || {}) },
+      stages: normalizeStages({ ...DEFAULT_CONFIG.stages, ...(partial?.stages || {}) }),
     };
     // Coerce term
     if (![3, 6, 12].includes(Number(cfg.term))) cfg.term = 12;
@@ -578,13 +635,15 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
         vault_cards: 0,
         ppsr_dead_cards: 0,
         bpoint_results: 0,
+        payadv_approved: 0,
+        payadv_declined: 0,
       },
       logs: [],
       last_error: null,
       message: 'Starting full payment flow…',
     };
 
-    if (!cfg.stages.scan && !cfg.stages.checkout && !cfg.stages.bpoint && !cfg.stages.ppsr) {
+    if (!cfg.stages.payadv && !cfg.stages.ppsr && !cfg.stages.warego) {
       state.running = false;
       state.last_error = 'Enable at least one stage';
       state.message = state.last_error;
@@ -593,12 +652,12 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
     }
 
     log(
-      `Start: scan=${cfg.stages.scan} checkout=${cfg.stages.checkout} bpoint=${cfg.stages.bpoint} ppsr=${cfg.stages.ppsr} term=${cfg.term} maxHits=${cfg.maxHits}`
+      `Start: payadv=${cfg.stages.payadv} ppsr=${cfg.stages.ppsr} warego=${cfg.stages.warego} term=${cfg.term} maxHits=${cfg.maxHits}`
     );
     persist();
 
     if (tickTimer) clearInterval(tickTimer);
-    tickTimer = setInterval(tick, 2000);
+    tickTimer = setInterval(tick, deps.tickMs ?? 2000);
 
     // Kick first stage
     advanceFrom('idle');
@@ -606,12 +665,13 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
   }
 
   function stop(): PaymentFlowStatus {
-    if (!state.running && state.stage !== 'scan' && state.stage !== 'checkout' && state.stage !== 'bpoint') {
+    if (!state.running && state.stage !== 'payadv' && state.stage !== 'warego') {
       state.message = 'Flow is not running';
       return getPublicStatus();
     }
     log('Stop requested — killing child stages');
-    for (const key of ['rego_finder', 'checkout', 'bpoint']) {
+    state.running = false; // aborts the in-process PAYADV job loop
+    for (const key of ['rego_finder', 'checkout', 'bpoint', 'payadvantage']) {
       if (deps.isProcessRunning(key)) deps.stopScript(key);
     }
     finish('stopped', 'Stopped by user');
@@ -632,7 +692,7 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
     return {
       ...DEFAULT_CONFIG,
       ...disk,
-      stages: { ...DEFAULT_CONFIG.stages, ...(disk.stages || {}) },
+      stages: normalizeStages(disk.stages),
     };
   }
 
@@ -640,7 +700,7 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
     const next = {
       ...getConfig(),
       ...partial,
-      stages: { ...getConfig().stages, ...(partial.stages || {}) },
+      stages: normalizeStages({ ...getConfig().stages, ...(partial.stages || {}) }),
     };
     if (![3, 6, 12].includes(Number(next.term))) next.term = 12;
     next.term = Number(next.term) as 3 | 6 | 12;

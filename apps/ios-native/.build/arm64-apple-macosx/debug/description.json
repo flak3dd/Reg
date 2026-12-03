@@ -3,7 +3,20 @@
 
   ],
   "copyCommands" : {
-
+    "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps_RegoOps.bundle/Assets.xcassets" : {
+      "inputs" : [
+        {
+          "kind" : "directory",
+          "name" : "/Users/adminuser/r/apps/ios-native/RegoOps/Assets.xcassets"
+        }
+      ],
+      "outputs" : [
+        {
+          "kind" : "directory",
+          "name" : "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps_RegoOps.bundle/Assets.xcassets"
+        }
+      ]
+    }
   },
   "explicitTargetDependencyImportCheckingMode" : {
     "none" : {
@@ -68,6 +81,10 @@
         },
         {
           "kind" : "file",
+          "name" : "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Modals/AddCardsSheet.swift"
+        },
+        {
+          "kind" : "file",
           "name" : "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Modals/AuthorizeSheet.swift"
         },
         {
@@ -88,7 +105,15 @@
         },
         {
           "kind" : "file",
+          "name" : "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/DerivedSources/resource_bundle_accessor.swift"
+        },
+        {
+          "kind" : "file",
           "name" : "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/swift-version--58304C5D6DBC2206.txt"
+        },
+        {
+          "kind" : "virtual",
+          "name" : "<RegoOps-arm64-apple-macosx26.0-debug.module-resources>"
         },
         {
           "kind" : "file",
@@ -110,11 +135,13 @@
         "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/ContentView.swift.o",
         "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/HomeView.swift.o",
         "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/LogsView.swift.o",
+        "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/AddCardsSheet.swift.o",
         "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/AuthorizeSheet.swift.o",
         "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/ScreenshotSheet.swift.o",
         "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/MoreView.swift.o",
         "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/PayView.swift.o",
-        "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/RegoView.swift.o"
+        "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/RegoView.swift.o",
+        "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/resource_bundle_accessor.swift.o"
       ],
       "otherArguments" : [
         "-target",
@@ -129,7 +156,7 @@
         "-j14",
         "-DSWIFT_PACKAGE",
         "-DDEBUG",
-        "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+        "-DSWIFT_MODULE_RESOURCE_BUNDLE_AVAILABLE",
         "-module-cache-path",
         "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/ModuleCache",
         "-parseable-output",
@@ -219,6 +246,10 @@
         },
         {
           "kind" : "file",
+          "name" : "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/AddCardsSheet.swift.o"
+        },
+        {
+          "kind" : "file",
           "name" : "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/AuthorizeSheet.swift.o"
         },
         {
@@ -239,6 +270,10 @@
         },
         {
           "kind" : "file",
+          "name" : "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/resource_bundle_accessor.swift.o"
+        },
+        {
+          "kind" : "file",
           "name" : "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/Modules/RegoOps.swiftmodule"
         }
       ],
@@ -255,11 +290,13 @@
         "/Users/adminuser/r/apps/ios-native/RegoOps/Views/ContentView.swift",
         "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Home/HomeView.swift",
         "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Logs/LogsView.swift",
+        "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Modals/AddCardsSheet.swift",
         "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Modals/AuthorizeSheet.swift",
         "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Modals/ScreenshotSheet.swift",
         "/Users/adminuser/r/apps/ios-native/RegoOps/Views/More/MoreView.swift",
         "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Pay/PayView.swift",
-        "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Rego/RegoView.swift"
+        "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Rego/RegoView.swift",
+        "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/DerivedSources/resource_bundle_accessor.swift"
       ],
       "tempsPath" : "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build",
       "wholeModuleOptimization" : false
@@ -287,11 +324,13 @@
       "/Users/adminuser/r/apps/ios-native/RegoOps/Views/ContentView.swift",
       "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Home/HomeView.swift",
       "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Logs/LogsView.swift",
+      "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Modals/AddCardsSheet.swift",
       "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Modals/AuthorizeSheet.swift",
       "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Modals/ScreenshotSheet.swift",
       "/Users/adminuser/r/apps/ios-native/RegoOps/Views/More/MoreView.swift",
       "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Pay/PayView.swift",
       "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Rego/RegoView.swift",
+      "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/DerivedSources/resource_bundle_accessor.swift",
       "-I",
       "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/Modules",
       "-target",
@@ -306,7 +345,7 @@
       "-j14",
       "-DSWIFT_PACKAGE",
       "-DDEBUG",
-      "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+      "-DSWIFT_MODULE_RESOURCE_BUNDLE_AVAILABLE",
       "-module-cache-path",
       "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/ModuleCache",
       "-parseable-output",
@@ -421,6 +460,10 @@
         },
         {
           "kind" : "file",
+          "name" : "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Modals/AddCardsSheet.swift"
+        },
+        {
+          "kind" : "file",
           "name" : "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Modals/AuthorizeSheet.swift"
         },
         {
@@ -438,6 +481,10 @@
         {
           "kind" : "file",
           "name" : "/Users/adminuser/r/apps/ios-native/RegoOps/Views/Rego/RegoView.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/DerivedSources/resource_bundle_accessor.swift"
         }
       ],
       "outputFilePath" : "/Users/adminuser/r/apps/ios-native/.build/arm64-apple-macosx/debug/RegoOps.build/sources"

@@ -656,7 +656,8 @@ def run_single_card(
             "stolen": None,
             "written_off": None,
             "error": f"Malformed card line: {card_str}",
-            "screenshot": None
+            "screenshot": None,
+            "timestamp": int(time.time() * 1000)
         }
         if output_json:
             print(f"__RESULT_JSON__:{json.dumps(err_res)}", flush=True)
@@ -710,7 +711,8 @@ def run_single_card(
         "stolen": r.stolen,
         "written_off": r.written_off,
         "error": r.error,
-        "screenshot": r.screenshot
+        "screenshot": r.screenshot,
+        "timestamp": int(time.time() * 1000)
     }
     if output_json:
         print(f"__RESULT_JSON__:{json.dumps(res_dict)}", flush=True)

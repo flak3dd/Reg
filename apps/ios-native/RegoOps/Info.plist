@@ -18,6 +18,13 @@
     <true/>
     <key>NSFaceIDUsageDescription</key>
     <string>Authenticate with Face ID to authorize payment step-up and start registration scraping workers.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>
