@@ -48,6 +48,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const dataDir = path.join(rootDir, 'data');
 const resultsDir = path.join(rootDir, 'results');
+const TSX = path.join(rootDir, 'node_modules', '.bin', 'tsx');
 
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -290,6 +291,7 @@ function buildPaymentFlowController(): PaymentFlowController {
     rootDir,
     dataDir,
     resultsDir,
+    TSX,
     isProcessRunning: (key) => processes.has(key),
     startScript,
     stopScript,

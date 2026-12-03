@@ -3056,6 +3056,7 @@ function buildCheckoutRetestButton(r) {
     }
 
 
+    const bikefactsCardsQueueInput = document.getElementById('bikefacts-cards-queue-input');
     if (bikefactsCardsQueueInput) {
         bikefactsCardsQueueInput.addEventListener('paste', () => {
             setTimeout(() => {
@@ -3081,7 +3082,6 @@ function buildCheckoutRetestButton(r) {
     const btnBikefactsStop = document.getElementById('btn-bikefacts-stop');
     const btnBikefactsLoadCards = document.getElementById('btn-bikefacts-load-cards');
     const btnBikefactsSendPpsr = document.getElementById('btn-bikefacts-send-to-ppsr');
-    const bikefactsCardsQueueInput = document.getElementById('bikefacts-cards-queue-input');
     const bikefactsCardsQueueBody = document.getElementById('bikefacts-cards-queue-body');
     const bikefactsStatusText = document.getElementById('bikefacts-status-text');
     const bikefactsProgressText = document.getElementById('bikefacts-progress-text');

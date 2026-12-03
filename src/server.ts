@@ -2495,6 +2495,7 @@ const paymentFlow = createPaymentFlowController({
   rootDir,
   dataDir: DATA_DIR,
   resultsDir: RESULTS_DIR,
+  TSX,
   isProcessRunning: (key) => processes.has(key),
   startScript,
   stopScript,
