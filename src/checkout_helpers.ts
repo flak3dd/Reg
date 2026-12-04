@@ -1479,3 +1479,155 @@ export async function waitForCardSelection(plate: string): Promise<any> {
   throw new Error('NO_CARDS_IN_QUEUE');
 }
 
+// --- Shared frame-aware selector helpers (used by checkout_bikefacts.ts) -------
+// These mirror the helper trio in bpoint_checkout.ts (tryFillField / tryFillSelect
+// / tryClickButton) but are frame-aware: every attempt also probes the page's
+// iframes, which ASP.NET payment forms (BikeFacts, BPoint) commonly use.
+export type FrameAwareContext = PageLike | { frames(): PageLike[] };
+
+const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
+
+/** Enumerate the given context plus any child frames (Page) — de-duplicated. */
+function* contextsWithFrames(ctx: FrameAwareContext): Generator<PageLike> {
+  yield ctx as PageLike;
+  try {
+    const frames = typeof (ctx as any).frames === 'function' ? (ctx as any).frames() : [];
+    for (const fr of frames) if (fr && fr !== ctx) yield fr;
+  } catch {}
+}
+
+/** Fill the first visible selector with `value`; probes iframes when the Page
+ *  itself doesn't match. Returns true on success. */
+export async function tryFillFieldInPageOrFrames(
+  ctx: FrameAwareContext,
+  selectors: string[],
+  value: string,
+  label: string,
+  timeout = 4000
+): Promise<boolean> {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    for (const target of contextsWithFrames(ctx)) {
+      for (const sel of selectors) {
+        try {
+          const el = target.locator(sel).first();
+          if (await el.isVisible({ timeout: 200 }).catch(() => false)) {
+            await el.fill(value, { timeout: 1500 });
+            return true;
+          }
+        } catch {}
+      }
+    }
+    await sleep(300);
+  }
+  void label; // reserved for future debug logging parity with bpoint helpers
+  return false;
+}
+
+/** Select an option on the first visible selector; falls back to suffix matching
+ *  against the option list (value or label), then probes iframes. */
+export async function trySelectOptionInPageOrFrames(
+  ctx: FrameAwareContext,
+  selectors: string[],
+  value: string,
+  label: string,
+  timeout = 2000
+): Promise<boolean> {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    for (const target of contextsWithFrames(ctx)) {
+      for (const sel of selectors) {
+        try {
+          const el = target.locator(sel).first();
+          if (await el.isVisible({ timeout: 200 }).catch(() => false)) {
+            try {
+              await el.selectOption(value, { timeout: 1200 });
+              return true;
+            } catch {
+              const opts = await el.locator('option').all();
+              for (const opt of opts) {
+                const txt = (await opt.innerText()).trim();
+                const v = (await opt.getAttribute('value') ?? '').trim();
+                if (txt === value || v === value || txt.endsWith(value) || v.endsWith(value)) {
+                  await el.selectOption({ value: v || undefined, label: txt || undefined });
+                  return true;
+                }
+              }
+            }
+          }
+        } catch {}
+      }
+    }
+    await sleep(200);
+  }
+  void label;
+  return false;
+}
+
+/** Check a checkbox on the first visible selector (skips already-checked);
+ *  falls back to a plain click, then probes iframes. */
+export async function tryCheckboxInPageOrFrames(
+  ctx: FrameAwareContext,
+  selectors: string[],
+  label: string,
+  timeout = 2000
+): Promise<boolean> {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    for (const target of contextsWithFrames(ctx)) {
+      for (const sel of selectors) {
+        try {
+          const el = target.locator(sel).first();
+          if (await el.isVisible({ timeout: 200 }).catch(() => false)) {
+            const already = await el.isChecked().catch(() => false);
+            if (!already) await el.check({ timeout: 1200 }).catch(() => el.click({ timeout: 1200 }));
+            return true;
+          }
+        } catch {}
+      }
+    }
+    await sleep(200);
+  }
+  void label;
+  return false;
+}
+
+/** Click the first visible, enabled selector. Tolerates a click that races a
+ *  form-submit navigation (if the button vanishes mid-click, treat it as
+ *  success — the submit went through). Probes iframes. */
+export async function tryClickInPageOrFrames(
+  ctx: FrameAwareContext,
+  selectors: string[],
+  label: string,
+  timeout = 4000
+): Promise<boolean> {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    for (const target of contextsWithFrames(ctx)) {
+      for (const sel of selectors) {
+        try {
+          const el = target.locator(sel).first();
+          if (await el.isVisible({ timeout: 200 }).catch(() => false)) {
+            const disabled = await el.isDisabled({ timeout: 150 }).catch(() => false);
+            if (!disabled) {
+              try {
+                await el.click({ timeout: 1500 });
+                return true;
+              } catch {
+                // Click can race a form-submit navigation (TimeoutError while the
+                // page unloads). If the button/page is gone, the click went through.
+                const stillThere = await target.locator(sel).first().isVisible({ timeout: 200 }).catch(() => false);
+                if (!stillThere) return true;
+              }
+              return true;
+            }
+          }
+        } catch {}
+      }
+    }
+    await sleep(300);
+  }
+  void label;
+  return false;
+}
+

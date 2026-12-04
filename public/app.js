@@ -565,6 +565,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (msg.type === 'payment_flow' && msg.status) {
                     renderPaymentFlowStatus(msg.status);
                 }
+                if (msg.type === 'handoff_flow' && msg.status) {
+                    if (typeof pollHandoff === 'function') pollHandoff();
+                }
             } catch (e) {
                 // Ignore parse errors
             }
@@ -595,9 +598,36 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!container) return;
         const el = document.createElement('div');
         el.className = 'toast';
-        el.innerHTML = `<span class="toast-icon">${icon}</span><span>${message}</span>`;
+
+        const severity = (icon === '✅' || icon === '📋' || icon === '💾' || icon === '📊') ? 'info' :
+            (icon === '⚠️' || icon === '⏳' || icon === 'Batching' || message.toLowerCase().includes('retry')) ? 'warn' :
+            (icon === '❌' || icon === '🛑' || icon === '🚫' || message.toLowerCase().includes('failed') || message.toLowerCase().includes('error')) ? 'error' : 'info';
+        el.dataset.severity = severity;
+
+        el.textContent = icon;
         container.appendChild(el);
-        setTimeout(() => { el.classList.add('fade-out'); setTimeout(() => el.remove(), 400); }, duration);
+        el.insertAdjacentHTML('beforeend', `<span style="display:inline">${message}</span>`);
+
+        el.setAttribute('role', 'status');
+        el.setAttribute('aria-live', 'polite');
+
+        el.addEventListener(
+            'click',
+            () => {
+                el.classList.add('fade-out');
+                setTimeout(() => { if (el.parentElement) el.remove(); }, 400);
+            },
+            { once: true, passive: true }
+        );
+
+        setTimeout(
+            () => {
+                el.classList.add('fade-out');
+                setTimeout(() => { if (el.parentElement) el.remove(); }, 400);
+            },
+            duration,
+            { once: true }
+        );
     }
 
     // ── Navigation System ──
@@ -667,6 +697,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (typeof loadCheckoutPlatesQueue === 'function') loadCheckoutPlatesQueue();
             fetchVault();
             fetchPpsrQueue();
+            if (typeof pollHandoff === 'function') pollHandoff();
         }
         if (target === 'mod-rego') {
             pollRego();
@@ -3123,7 +3154,6 @@ function buildCheckoutRetestButton(r) {
 
     async function loadBikefactsCardQueue() {
         if (!bikefactsCardsQueueInput) {
-            if (typeof loadLiveVaultCards === 'function') { await loadLiveVaultCards(); }
             if (typeof loadBpointCardsQueue === 'function') { await loadBpointCardsQueue(); }
             return;
         }
@@ -3189,22 +3219,217 @@ function buildCheckoutRetestButton(r) {
                     bikefactsResultsBody.innerHTML = '';
                     [...results].reverse().forEach(r => {
                         const tr = document.createElement('tr');
-                        const outcome = r.paymentOutcome || r.status;
+                        // Result records from /api/bikefacts/* use our canonical
+                        // BikefactsCheckResult shape (outcome/card_last4/details/…).
+                        // Fall back to the legacy enrichTransactionRecord field names.
+                        const outcome = r.outcome || r.paymentOutcome || r.status;
+                        // siteError=true marks a bikefacts.com.au-side HTTP 500: the
+                        // card was NOT tested (no gateway verdict), so show a distinct
+                        // badge + a short "untested" line instead of the raw error text
+                        // (which reads identically for every row during an outage).
+                        const isSiteErr = outcome === 'ERROR' && r.siteError === true;
                         const badge = outcome === 'APPROVED' ? '<span class="badge badge-live">APPROVED</span>' :
                             outcome === 'DECLINED' ? '<span class="badge badge-dead">DECLINED</span>' :
                             outcome === 'BLOCKED' ? '<span class="badge badge-dead">BLOCKED</span>' :
-                            outcome === 'ERROR' ? '<span class="badge badge-error">ERROR</span>' :
+                            outcome === 'ERROR' ? (isSiteErr
+                                ? '<span class="badge badge-error" title="bikefacts.com.au outage (HTTP 500) — card NOT tested, re-run when the site recovers">SITE ERROR</span>'
+                                : '<span class="badge badge-error">ERROR</span>') :
+                            outcome === 'TIMEOUT' ? '<span class="badge badge-dead">TIMEOUT</span>' :
                             outcome === 'PENDING' ? '<span class="badge badge-running">PENDING</span>' :
                             `<span class="badge badge-running">${outcome}</span>`;
-                        const cardIcon = r.cardWorked === true ? '✅' : r.cardWorked === false ? '❌' : '⏳';
-                        const details = r.error ? r.error : (r.cardDetails || []).join(', ') || '—';
-                        const screenshot = r.screenshotPath ? `<a href="/screenshots/${r.screenshotPath.split('/screenshots/').pop() || ''}" target="_blank" style="text-decoration:none;font-size:1.1rem;" title="View Screenshot">📸</a>` : '—';
-                        tr.innerHTML = `<td class="code">${r.id}</td><td style="font-size:0.78rem;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${r.organisation}">${r.organisation}</td><td>${badge}</td><td style="text-align:center;">${cardIcon}</td><td class="text-secondary" style="font-size:0.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${details}">${details}</td><td>${screenshot}</td>`;
+                        const cardIcon = outcome === 'APPROVED' ? '✅' : (outcome === 'DECLINED' || outcome === 'BLOCKED' || outcome === 'TIMEOUT') ? '❌' : (r.cardWorked === true ? '✅' : r.cardWorked === false ? '❌' : '⏳');
+                        const rawDetails = r.details || r.error || (r.cardDetails || []).join(', ') || '—';
+                        const details = isSiteErr ? 'Site 500 — card not tested, re-run when site recovers' : rawDetails;
+                        const shotPath = r.screenshot || r.screenshotPath;
+                        const screenshot = shotPath ? `<a href="${shotPath}" target="_blank" style="text-decoration:none;font-size:1.1rem;" title="View Screenshot">📸</a>` : '—';
+                        const cardLabel = r.card_last4 ? `•••• ${r.card_last4}` : (r.id ?? '—');
+                        const holder = r.cardholder_name || r.organisation || '—';
+                        tr.innerHTML = `<td class="code">${cardLabel}</td><td style="font-size:0.78rem;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${holder}">${holder}</td><td>${badge}</td><td style="text-align:center;">${cardIcon}</td><td class="text-secondary" style="font-size:0.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${rawDetails}">${details}</td><td>${screenshot}</td>`;
                         bikefactsResultsBody.appendChild(tr);
                     });
                 }
             }
         } catch (e) { console.error('BikeFacts poll', e); }
+    }
+
+    // ── Auto-Checking Handoff Hierarchy ─────────────────────────────────────
+    const btnHandoffStart = document.getElementById('btn-handoff-start');
+    const btnHandoffStop = document.getElementById('btn-handoff-stop');
+    const btnHandoffClearLists = document.getElementById('btn-handoff-clear-lists');
+    const handoffCardsInput = document.getElementById('handoff-cards-textarea');
+    const handoffPlateInput = document.getElementById('handoff-plate-input');
+    const handoffDelayInput = document.getElementById('handoff-delay-input');
+    const handoffHeadlessToggle = document.getElementById('handoff-headless-toggle');
+    const handoffStatusText = document.getElementById('handoff-status-text');
+    const handoffProgressText = document.getElementById('handoff-progress-text');
+    const handoffCurrentText = document.getElementById('handoff-current-text');
+    const handoffTrailsBody = document.getElementById('handoff-trails-body');
+    const handoffBfListBody = document.getElementById('handoff-bf-list-body');
+    const handoffWaListBody = document.getElementById('handoff-wa-list-body');
+    const handoffBfCount = document.getElementById('handoff-bf-count');
+    const handoffWaCount = document.getElementById('handoff-wa-count');
+    let handoffPoll = null;
+
+    function handoffBadge(verdict) {
+        if (verdict === 'LIVE') return '<span class="badge badge-live">LIVE</span>';
+        if (verdict === 'DEAD') return '<span class="badge badge-dead">DEAD</span>';
+        return '<span class="badge badge-error">ERROR</span>';
+    }
+
+    function handoffVerdictIcon(v) {
+        return v === 'LIVE' ? '✅' : v === 'DEAD' ? '❌' : '⚠️';
+    }
+
+    function renderHandoffTrails(trails) {
+        if (!handoffTrailsBody) return;
+        if (!trails || trails.length === 0) {
+            if (!handoffTrailsBody.querySelector('.table-empty')) {
+                handoffTrailsBody.innerHTML = '<tr><td colspan="3" class="table-empty">No handoff runs yet.</td></tr>';
+            }
+            return;
+        }
+        handoffTrailsBody.innerHTML = '';
+        [...trails].reverse().forEach(t => {
+            const tr = document.createElement('tr');
+            const trace = (t.steps || []).map(s =>
+                `<span title="${s.detail}">${handoffVerdictIcon(s.verdict)} ${String(s.lane).toUpperCase()} ${handoffBadge(s.verdict)}</span>`
+            ).join(' <span class="text-muted">→</span> ');
+            const destMap = {
+                bikefacts_live: '🚲 <span class="badge badge-live">BF LIVE</span>',
+                warego_live: '🚗 <span class="badge badge-live">WA LIVE</span>',
+                dead: '💀 <span class="badge badge-dead">DEAD LIST</span>',
+                unrouted: '⚠️ <span class="badge badge-error">UNROUTED</span>'
+            };
+            const dest = destMap[String(t.destination)] || '—';
+            tr.innerHTML = `<td class="code">•••• ${t.card_last4 || '—'}</td><td style="font-size:0.78rem;">${trace || '—'}</td><td style="font-size:0.78rem;">${dest}</td>`;
+            handoffTrailsBody.appendChild(tr);
+        });
+        while (handoffTrailsBody.children.length > 60) handoffTrailsBody.removeChild(handoffTrailsBody.firstChild);
+    }
+
+    function renderHandoffList(tbody, countEl, items) {
+        if (!tbody) return;
+        if (!items || items.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="2" class="table-empty">Empty.</td></tr>';
+            if (countEl) countEl.textContent = '(0)';
+            return;
+        }
+        tbody.innerHTML = '';
+        items.forEach(c => {
+            const tr = document.createElement('tr');
+            const label = c.cardholder_name && c.cardholder_name !== 'Cardholder'
+                ? `${c.cardholder_name} · •••• ${c.card_last4}`
+                : `•••• ${c.card_last4}`;
+            const when = c.verified_at ? new Date(c.verified_at).toLocaleString() : '';
+            const icon = c.source === 'HANDOFF_PPSR' ? '⚡' : c.source === 'HANDOFF_WAREGO' ? '🚗' : '🚲';
+            tr.innerHTML = `<td style="font-size:0.75rem;">${label} ${icon}</td><td class="text-secondary" style="font-size:0.7rem;">${when}</td>`;
+            tbody.appendChild(tr);
+        });
+        if (countEl) countEl.textContent = `(${items.length})`;
+    }
+
+    async function fetchHandoffLists() {
+        try {
+            const res = await fetch('/api/handoff/lists');
+            const d = await res.json();
+            renderHandoffList(handoffBfListBody, handoffBfCount, d.bikefacts_live);
+            renderHandoffList(handoffWaListBody, handoffWaCount, d.warego_live);
+        } catch (e) { console.error('Handoff lists', e); }
+    }
+
+    async function pollHandoff() {
+        try {
+            const res = await fetch('/api/handoff/status');
+            const d = await res.json();
+            if (d.running) {
+                if (btnHandoffStart) btnHandoffStart.disabled = true;
+                if (btnHandoffStop) btnHandoffStop.disabled = false;
+                if (handoffStatusText) { handoffStatusText.textContent = 'Running'; handoffStatusText.className = 'stat-value text-emerald'; }
+                if (!handoffPoll) handoffPoll = setInterval(pollHandoff, 2500);
+            } else {
+                if (btnHandoffStart) btnHandoffStart.disabled = false;
+                if (btnHandoffStop) btnHandoffStop.disabled = true;
+                const stageLabel = d.stage === 'complete' ? 'Complete' : d.stage === 'error' ? 'Error' : d.stage === 'stopped' ? 'Stopped' : 'Idle';
+                if (handoffStatusText) {
+                    handoffStatusText.textContent = stageLabel;
+                    handoffStatusText.className = d.stage === 'error' ? 'stat-value text-rose' : (d.stage === 'complete' ? 'stat-value text-emerald' : 'stat-value text-muted');
+                }
+                if (handoffPoll) { clearInterval(handoffPoll); handoffPoll = null; }
+            }
+            const total = (d.counts && d.counts.total) || 0;
+            const done = (d.counts && d.counts.done) || 0;
+            if (handoffProgressText) handoffProgressText.textContent = `${done} / ${total}`;
+            if (handoffCurrentText) handoffCurrentText.textContent = d.current_card || '—';
+            renderHandoffTrails(d.trails);
+            fetchHandoffLists();
+        } catch (e) { console.error('Handoff poll', e); }
+    }
+
+    function selectedHandoffRoute() {
+        const checked = document.querySelector('input[name="handoff-route"]:checked');
+        return checked ? checked.value : 'ppsr_bikefacts';
+    }
+
+    if (btnHandoffStart) {
+        btnHandoffStart.addEventListener('click', async () => {
+            hapticHeavy();
+            const cards = (handoffCardsInput?.value || '').trim();
+            if (!cards) {
+                showToast('Paste at least one card into the Handoff cards box', '⚠️', 2500);
+                return;
+            }
+            try {
+                const res = await fetch('/api/handoff/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        route: selectedHandoffRoute(),
+                        cards,
+                        plate: handoffPlateInput?.value || '',
+                        delayMs: Number(handoffDelayInput?.value) || 400,
+                        headless: handoffHeadlessToggle ? handoffHeadlessToggle.checked : true
+                    })
+                });
+                const d = await res.json();
+                if (!res.ok || d.success === false) {
+                    showToast(d.last_error || d.message || 'Failed to start handoff', '⚠️', 3000);
+                    pollHandoff();
+                    return;
+                }
+                if (!handoffPoll) handoffPoll = setInterval(pollHandoff, 2500);
+                pollHandoff();
+                showToast('Handoff hierarchy started', '🔀', 2500);
+            } catch (e) {
+                console.error('Handoff start', e);
+                showToast('Failed to start handoff', '⚠️', 2500);
+            }
+        });
+    }
+
+    if (btnHandoffStop) {
+        btnHandoffStop.addEventListener('click', async () => {
+            haptic();
+            await fetch('/api/handoff/stop', { method: 'POST' });
+            setTimeout(pollHandoff, 800);
+            showToast('Handoff stopping…', '🛑', 2500);
+        });
+    }
+
+    if (btnHandoffClearLists) {
+        btnHandoffClearLists.addEventListener('click', async () => {
+            haptic();
+            try {
+                await Promise.all([
+                    fetch('/api/handoff/lists/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ list: 'bikefacts_live' }) }),
+                    fetch('/api/handoff/lists/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ list: 'warego_live' }) })
+                ]);
+                await fetchHandoffLists();
+                showToast('Live lists cleared', '🧹', 2000);
+            } catch (e) {
+                console.error('Handoff clear lists', e);
+                showToast('Failed to clear live lists', '⚠️', 2500);
+            }
+        });
     }
 
     if (btnBikefactsLoadCards) {
@@ -3259,26 +3484,36 @@ function buildCheckoutRetestButton(r) {
         btnBikefactsSendPpsr.addEventListener('click', async () => {
             haptic();
             try {
-                if (typeof parseLiveVaultCards === 'function') parseLiveVaultCards();
-                if (typeof loadLiveVaultCards === 'function') await loadLiveVaultCards();
-                const liveRowEls = document.querySelectorAll('#live-vault-body tr[data-live-card]');
-                if (liveRowEls.length === 0) {
+                // Pull live cards straight from the vault API (single source of truth).
+                // The old code queried '#live-vault-body tr[data-live-card]' — an element
+                // that never existed in index.html, so this button was always dead.
+                const res = await fetch('/api/cards/vault');
+                const d = await res.json();
+                const cards = Array.isArray(d.cards) ? d.cards : [];
+                if (cards.length === 0) {
                     showToast('No live cards to send to PPSR', '⚠️');
                     return;
                 }
-                const ids = [];
-                liveRowEls.forEach(el => ids.push(el.dataset.liveCard));
-                const res = await fetch('/api/ppsr/load-cards', {
+                // /api/checkout/load-cards accepts card objects and routes them into
+                // the shared checkout card queue the PPSR lane consumes.
+                const payload = cards.map(c => ({
+                    cardholder_name: c.cardholder_name || '',
+                    card_number: c.card_number || '',
+                    expiry_month: c.expiry_month || '',
+                    expiry_year: c.expiry_year || '',
+                    cvv: c.cvv || '',
+                }));
+                const sendRes = await fetch('/api/checkout/load-cards', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ cards: ids })
+                    body: JSON.stringify({ cards: payload })
                 });
-                const d = await res.json();
-                if (d.success) {
-                    showToast(`${d.count} live BikeFacts card(s) queued to PPSR`, '📋');
+                const sd = await sendRes.json();
+                if (sendRes.ok && sd.success) {
+                    showToast(`${sd.count ?? payload.length} live card(s) queued to PPSR`, '📋');
                     if (typeof fetchPpsrQueue === 'function') fetchPpsrQueue();
                 } else {
-                    showToast(d.error || 'Failed to send cards to PPSR', '⚠️');
+                    showToast(sd.error || 'Failed to send cards to PPSR', '⚠️');
                 }
             } catch (e) {
                 console.error('BikeFacts -> PPSR', e);

@@ -451,6 +451,87 @@
                 </div>
             </div>
             <div class="module-body">
+                <!-- ═══ AUTO-CHECKING HANDOFF HIERARCHY ═══ -->
+                <div class="glass-card glow-accent" style="max-width:1040px; margin:0 auto 20px;" id="handoff-panel">
+                    <div class="flex-between" style="margin-bottom:16px; flex-wrap:wrap; gap:8px;">
+                        <div>
+                            <h2 class="card-title"><span class="icon">🔀</span> Auto-Check Handoff Hierarchy</h2>
+                            <p class="card-description mb-0">PPSR first, then automatic live/dead handoff to WA&nbsp;Rego or BikeFacts — lives are filed to per-lane live lists, fails to the dead list.</p>
+                        </div>
+                        <div class="flex-center">
+                            <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-muted); margin-right:8px; cursor:pointer;">
+                                <input type="checkbox" id="handoff-headless-toggle" checked style="cursor:pointer;"> Headless
+                            </label>
+                            <button type="button" class="btn btn-secondary" id="btn-handoff-stop" disabled style="width:auto; padding:10px 16px;">Stop</button>
+                            <button type="button" class="btn btn-primary" id="btn-handoff-start" style="width:auto; padding:10px 16px;">🔀 Start Handoff</button>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Route</label>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                            <label style="display:flex; align-items:flex-start; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer; border:1px solid var(--glass-border); border-radius:var(--radius-md); padding:8px 12px;">
+                                <input type="radio" name="handoff-route" value="ppsr_bikefacts" checked style="cursor:pointer; margin-top:3px;">
+                                <span><strong>1 · PPSR → BikeFacts rescue</strong><br>
+                                <span style="color:var(--text-muted); font-size:0.75rem;">PPSR live → <strong>BikeFacts live list</strong>. PPSR fail → run BikeFacts: live → <strong>BikeFacts live list</strong>, fail again → <strong>dead list</strong>.</span></span>
+                            </label>
+                            <label style="display:flex; align-items:flex-start; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer; border:1px solid var(--glass-border); border-radius:var(--radius-md); padding:8px 12px;">
+                                <input type="radio" name="handoff-route" value="ppsr_warego_bikefacts" style="cursor:pointer; margin-top:3px;">
+                                <span><strong>2 · PPSR → WA Rego / BikeFacts split</strong><br>
+                                <span style="color:var(--text-muted); font-size:0.75rem;">PPSR live → run WA Rego: live → <strong>WA Rego live list</strong>, fail → <strong>dead list</strong>. PPSR dead → run BikeFacts: live → <strong>BikeFacts live list</strong>, fail → <strong>dead list</strong>.</span></span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="handoff-cards-textarea">Cards <span style="font-weight:normal;opacity:0.8;font-size:0.75rem;">(auto-extracts any format: name|pan|mm|yy|cvv, dumps, spaces, colons)</span></label>
+                        <textarea id="handoff-cards-textarea" rows="4" placeholder="John Smith|4564790011995921|03|27|157&#10;Jane Doe|5425233430109903|12|28|123"></textarea>
+                    </div>
+
+                    <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; margin-bottom:16px;">
+                        <div class="form-group" style="margin-bottom:0; flex:0 0 auto;">
+                            <label for="handoff-plate-input">WA Rego plate <span style="font-weight:normal;opacity:0.8;font-size:0.75rem;">(route 2, optional)</span></label>
+                            <input type="text" id="handoff-plate-input" placeholder="1ABC234" style="width:140px;">
+                        </div>
+                        <div class="form-group" style="margin-bottom:0; flex:0 0 auto;">
+                            <label for="handoff-delay-input">Delay (ms)</label>
+                            <input type="number" id="handoff-delay-input" min="0" max="60000" step="100" value="400" style="width:110px;">
+                        </div>
+                        <button type="button" class="btn btn-secondary" id="btn-handoff-clear-lists" style="width:auto; padding:8px 14px; font-size:0.8rem;">🧹 Clear live lists</button>
+                    </div>
+
+                    <div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:14px;">
+                        <div class="stat-pill"><div class="stat-label">Status</div><div class="stat-value text-muted" id="handoff-status-text">Idle</div></div>
+                        <div class="stat-pill"><div class="stat-label">Progress</div><div class="stat-value text-accent" id="handoff-progress-text">0 / 0</div></div>
+                        <div class="stat-pill"><div class="stat-label">Current</div><div class="stat-value text-muted" id="handoff-current-text" style="font-size:0.75rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:200px;">—</div></div>
+                    </div>
+
+                    <div class="table-container" style="max-height:220px; overflow-y:auto; margin-bottom:16px;" id="handoff-trails-container">
+                        <table class="data-table">
+                            <thead>
+                                <tr><th>Card</th><th>Route trace</th><th>Destination</th></tr>
+                            </thead>
+                            <tbody id="handoff-trails-body"><tr><td colspan="3" class="table-empty">No handoff runs yet.</td></tr></tbody>
+                        </table>
+                    </div>
+
+                    <div style="display:flex; gap:16px; flex-wrap:wrap;">
+                        <div class="table-container" style="flex:1; min-width:240px; max-height:170px; overflow-y:auto;">
+                            <table class="data-table">
+                                <thead><tr><th colspan="2">🚲 BikeFacts live list <span id="handoff-bf-count" class="text-accent">(0)</span></th></tr></thead>
+                                <tbody id="handoff-bf-list-body"><tr><td colspan="2" class="table-empty">Empty.</td></tr></tbody>
+                            </table>
+                        </div>
+                        <div class="table-container" style="flex:1; min-width:240px; max-height:170px; overflow-y:auto;">
+                            <table class="data-table">
+                                <thead><tr><th colspan="2">🚗 WA Rego live list <span id="handoff-wa-count" class="text-accent">(0)</span></th></tr></thead>
+                                <tbody id="handoff-wa-list-body"><tr><td colspan="2" class="table-empty">Empty.</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <p class="text-secondary" style="font-size:0.72rem; margin:10px 0 0;">Dead cards append to <span class="code">ppsr/input_cards.txt</span> (shared dead list). Live lists persist in <span class="code">data/bikefacts_live_cards.json</span> / <span class="code">data/wa_rego_live_cards.json</span>.</p>
+                </div>
+
                 <div class="glass-card glow-accent" style="max-width:1040px; margin:0 auto;">
                     <div class="flex-between" style="margin-bottom:20px;">
                         <div>
@@ -1471,6 +1552,6 @@
     <!-- Toast Notifications -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script src="/app.js?v=52"></script>
+    <script src="/app.js?v=54"></script>
 </body>
 </html>

@@ -986,8 +986,46 @@ input::placeholder, textarea::placeholder { color: var(--text-ghost); }
 .info-value { font-size: 0.85rem; font-weight: 600; font-family: var(--font-mono); }
 
 /* ── Toast ── */
-.toast-container { position: fixed; bottom: 90px; right: 24px; display: flex; flex-direction: column; gap: 10px; z-index: 9999; }
-.toast { background: rgba(10, 15, 24, 0.95); backdrop-filter: blur(16px); border: 1px solid rgba(196, 162, 78, 0.12); border-left: 3px solid var(--accent); color: white; padding: 11px 16px; border-radius: var(--radius-sm); box-shadow: var(--shadow-md); display: flex; align-items: center; gap: 10px; font-size: 0.85rem; animation: toastIn 0.3s var(--ease-out); transition: opacity 0.25s, transform 0.25s; }
+.toast-container {
+  position: fixed;
+  inset-inline-end: 24px;
+  bottom: 90px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 9999;
+  max-width: min(320px, 100%);
+  pointer-events: none;
+  bottom: var(--dock-panel-height, 90px);
+}
+
+.toast {
+  background: rgba(10, 15, 24, 0.92);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(196, 162, 78, 0.12);
+  border-inline-start: 3px solid var(--accent);
+  color: white;
+  padding: 11px 16px;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.85rem;
+  animation: toastIn 0.3s var(--ease-out);
+  transition: opacity 0.25s, transform 0.25s, margin 0.25s;
+  pointer-events: auto;
+}
+
+.toast[data-severity="error"] { border-inline-start-color: var(--rose); }
+.toast[data-severity="warn"] {
+  border-inline-start-color: var(--amber);
+  background: rgba(30, 20, 10, 0.92);
+}
+.toast[data-severity="info"] { border-inline-start-color: var(--accent-cyan); }
+
+.toast[hidden] { display: none; }
+
 .toast.fade-out { opacity: 0; transform: translateX(16px); }
 .toast-icon { font-size: 1.1rem; }
 
@@ -1148,3 +1186,12 @@ input::placeholder, textarea::placeholder { color: var(--text-ghost); }
 .target-card.active .target-badge { background: var(--accent-muted); color: var(--accent-bright); }
 .target-card .target-title { font-size: 0.9rem; font-weight: 700; color: var(--text-main); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.02em; }
 .target-card .target-desc { font-size: 0.75rem; color: var(--text-muted); line-height: 1.35; }
+
+/* ── Toast mobile safe-area ── */
+@media (max-width: 480px) {
+  .toast-container {
+    inset-inline-end: 12px;
+    bottom: 84px;
+    max-width: calc(100vw - 24px);
+  }
+}

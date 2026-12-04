@@ -34,6 +34,7 @@ import {
   capCardholderName,
 } from './checkout_helpers.js';
 import { createPaymentFlowController } from './payment_flow.js';
+import { createHandoffFlowController } from './handoff_flow.js';
 import { sessions } from './sessions.js';
 import { pythonExecutable } from './python.js';
 import { TOP_5_TARGETS, runDirectCheckout } from './direct_checkout.js';
@@ -63,6 +64,7 @@ import {
 } from './web_search.js';
 import { runDorkScan, defaultConcurrency, normalizeTarget, type DorkScanReport } from './dork_scan.js';
 import { extractKeywords } from './dork_probe.js';
+import { getFingerprintRotation, type FingerprintProfile } from './fingerprint.js';
 export { sessions };
 
 const __filename = fileURLToPath(import.meta.url);
@@ -635,6 +637,91 @@ app.post('/api/control/:action', (req, res) => {
   }
 
   res.status(400).json({ error: 'invalid action' });
+});
+
+// =============================================================================
+// Fingerprint Rotation API
+// =============================================================================
+app.get('/api/fingerprint/status', (_req, res) => {
+  try {
+    const rotation = getFingerprintRotation();
+    const state = rotation.export();
+    res.json({
+      ok: true,
+      count: state.count,
+      index: state.index,
+      updated: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err) });
+  }
+});
+
+app.get('/api/fingerprint/profiles', (_req, res) => {
+  try {
+    const rotation = getFingerprintRotation();
+    const state = rotation.export();
+    // Return sanitized profiles (no internal seeds beyond what's needed for diagnostics)
+    const profiles = state.profiles.map((p: FingerprintProfile) => ({
+      id: p.id,
+      userAgent: p.userAgent,
+      platform: p.platform,
+      webglVendor: p.webglVendor,
+      webglRenderer: p.webglRenderer,
+      timezone: p.timezone,
+      locale: p.locale,
+      screenWidth: p.screenWidth,
+      screenHeight: p.screenHeight,
+      hardwareConcurrency: p.hardwareConcurrency,
+      deviceMemory: p.deviceMemory,
+      maxTouchPoints: p.maxTouchPoints,
+      connectionType: p.connectionType,
+      mobile: p.mobile,
+    }));
+    res.json({ ok: true, profiles, count: profiles.length, index: state.index });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err) });
+  }
+});
+
+app.post('/api/fingerprint/rotate', (_req, res) => {
+  try {
+    const rotation = getFingerprintRotation();
+    const fp = rotation.next();
+    const state = rotation.export();
+    res.json({
+      ok: true,
+      profile: {
+        id: fp.id,
+        userAgent: fp.userAgent,
+        platform: fp.platform,
+        webglVendor: fp.webglVendor,
+        webglRenderer: fp.webglRenderer,
+        timezone: fp.timezone,
+        locale: fp.locale,
+        screenWidth: fp.screenWidth,
+        screenHeight: fp.screenHeight,
+        hardwareConcurrency: fp.hardwareConcurrency,
+        deviceMemory: fp.deviceMemory,
+        maxTouchPoints: fp.maxTouchPoints,
+        connectionType: fp.connectionType,
+        mobile: fp.mobile,
+      },
+      index: state.index,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err) });
+  }
+});
+
+app.post('/api/fingerprint/reset', (_req, res) => {
+  try {
+    const rotation = getFingerprintRotation();
+    rotation.reset();
+    res.json({ ok: true, index: 0, count: rotation.count });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err) });
+  }
 });
 
 // Card list management — browser sees masked last4 only (never full PAN/CVV)
@@ -2549,6 +2636,72 @@ app.post('/api/payment-flow/start', (req, res) => {
 
 app.post('/api/payment-flow/stop', (_req, res) => {
   res.json({ success: true, ...paymentFlow.stop() });
+});
+
+// ─── Auto-Checking Handoff Hierarchy (PPSR → WA Rego / BikeFacts routing) ─────
+
+const handoffFlow = createHandoffFlowController({
+  rootDir,
+  dataDir: DATA_DIR,
+  resultsDir: RESULTS_DIR,
+  PYTHON,
+  TSX,
+  broadcast,
+});
+
+app.get('/api/handoff/status', (_req, res) => {
+  res.json(handoffFlow.getStatus());
+});
+
+app.get('/api/handoff/routes', (_req, res) => {
+  res.json(handoffFlow.HANDOFF_ROUTES);
+});
+
+app.get('/api/handoff/config', (_req, res) => {
+  res.json(handoffFlow.getConfig());
+});
+
+app.post('/api/handoff/config', (req, res) => {
+  const body = req.body || {};
+  const cfg = handoffFlow.setConfig({
+    route: body.route,
+    cards: body.cards,
+    plate: body.plate,
+    headless: body.headless !== undefined ? !!body.headless : undefined,
+    delayMs: body.delayMs ?? body.delay_ms,
+  });
+  res.json({ success: true, config: cfg });
+});
+
+app.post('/api/handoff/start', (req, res) => {
+  const body = req.body || {};
+  const status = handoffFlow.start({
+    route: body.route,
+    cards: body.cards,
+    plate: body.plate,
+    headless: body.headless !== undefined ? !!body.headless : undefined,
+    delayMs: body.delayMs ?? body.delay_ms,
+  });
+  if (status.last_error && !status.running && status.stage === 'idle') {
+    return res.status(409).json({ success: false, ...status });
+  }
+  res.json({ success: status.running || status.stage === 'complete', ...status });
+});
+
+app.post('/api/handoff/stop', (_req, res) => {
+  res.json({ success: true, ...handoffFlow.stop() });
+});
+
+app.get('/api/handoff/lists', (_req, res) => {
+  res.json(handoffFlow.getLists());
+});
+
+app.post('/api/handoff/lists/clear', (req, res) => {
+  const list = req.body?.list;
+  if (list !== 'bikefacts_live' && list !== 'warego_live') {
+    return res.status(400).json({ success: false, error: "list must be 'bikefacts_live' or 'warego_live'" });
+  }
+  res.json({ success: handoffFlow.clearList(list) });
 });
 
 // WebSockets implementation

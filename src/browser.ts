@@ -7,6 +7,7 @@ import StealthPlugin from 'puppeteer-extra-plugin-stealth';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import * as fs from 'fs';
 import * as path from 'path';
+import { getFingerprintRotation, type FingerprintProfile } from './fingerprint.js';
 
 // Register stealth plugin
 // @ts-ignore
@@ -230,16 +231,20 @@ interface LaunchOptions {
   viewport?: { width: number; height: number };
   mobile?: boolean;
   proxy?: boolean;
+  /** Explicit fingerprint profile (bypasses rotation) */
+  fingerprint?: FingerprintProfile;
 }
 
 /**
  * Inject runtime JS patches to defeat fingerprint checks.
  * Runs before any page script via addInitScript.
  */
-async function applyAntiDetectPatches(context: BrowserContext) {
-  await context.addInitScript(() => {
-    // Seeded random for consistent session fingerprint
-    let seed = Date.now();
+async function applyAntiDetectPatches(context: BrowserContext, fp?: FingerprintProfile) {
+  await context.addInitScript((profile: FingerprintProfile | undefined) => {
+    // Fingerprint values from the rotation profile (fallback: derive from UA)
+    const FP = profile || null;
+    // Seeded random for consistent session fingerprint (use profile seed if provided)
+    let seed = FP ? FP.canvasSeed : Date.now();
     const seededRandom = () => {
       seed = (seed * 9301 + 49297) % 233280;
       return seed / 233280;
@@ -247,47 +252,42 @@ async function applyAntiDetectPatches(context: BrowserContext) {
     const randomInt = (min: number, max: number) => Math.floor(seededRandom() * (max - min + 1)) + min;
     const randomFloat = (min: number, max: number) => seededRandom() * (max - min) + min;
 
-    // Hide webdriver flag
-    Object.defineProperty(navigator, 'webdriver', { get: () => false });
+    // Use profile values if available; otherwise derive from UA
+    const ua = FP ? FP.userAgent : navigator.userAgent;
+    const platform = FP ? FP.platform : (() => {
+      if (ua.includes('Macintosh') || ua.includes('Mac OS X')) return 'MacIntel';
+      if (ua.includes('Linux')) return 'Linux x86_64';
+      return 'Win32';
+    })();
+    const vendor = FP ? FP.webglVendor : (() => {
+      if (platform === 'MacIntel') return 'Google Inc. (Intel)';
+      if (platform === 'Linux x86_64') return 'Google Inc. (AMD)';
+      return 'Google Inc. (NVIDIA)';
+    })();
+    const renderer = FP ? FP.webglRenderer : (() => {
+      if (platform === 'MacIntel') return 'ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)';
+      if (platform === 'Linux x86_64') return 'ANGLE (AMD, AMD Radeon RX 580 Series Direct3D11 vs_5_0 ps_5_0, D3D11)';
+      return 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)';
+    })();
 
-    // Detect platform from UA to ensure consistency
-    const ua = navigator.userAgent;
-    let platform = 'Win32';
-    let vendor = 'Google Inc. (NVIDIA)';
-    let renderer = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)';
-    let isMac = false;
-    let isLinux = false;
-    
-    if (ua.includes('Macintosh') || ua.includes('Mac OS X')) {
-      platform = 'MacIntel';
-      vendor = 'Google Inc. (Intel)';
-      renderer = 'ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)';
-      isMac = true;
-    } else if (ua.includes('Linux')) {
-      platform = 'Linux x86_64';
-      vendor = 'Google Inc. (AMD)';
-      renderer = 'ANGLE (AMD, AMD Radeon RX 580 Series Direct3D11 vs_5_0 ps_5_0, D3D11)';
-      isLinux = true;
-    }
+    // Languages — use profile's shuffled array if available, else shuffle from pool
+    const langPool = FP ? FP.languages : ['en-AU', 'en-GB', 'en-US', 'en'];
+    Object.defineProperty(navigator, 'languages', { get: () => FP ? [...langPool] : langPool.sort(() => seededRandom() - 0.5) });
+    Object.defineProperty(navigator, 'language', { get: () => FP ? FP.locale : 'en-AU' });
 
-    // Realistic languages (consistent with Accept-Language header)
-    const langPool = ['en-AU', 'en-GB', 'en-US', 'en'];
-    Object.defineProperty(navigator, 'languages', { get: () => langPool.sort(() => seededRandom() - 0.5) });
-    Object.defineProperty(navigator, 'language', { get: () => 'en-AU' });
-
-    // Platform (consistent with UA)
+    // Platform / hardware / touch (from profile if available)
     Object.defineProperty(navigator, 'platform', { get: () => platform });
-    Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => randomInt(4, 16) });
-    Object.defineProperty(navigator, 'deviceMemory', { get: () => randomInt(4, 16) });
-    Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 0 });
+    Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => FP ? FP.hardwareConcurrency : randomInt(4, 16) });
+    Object.defineProperty(navigator, 'deviceMemory', { get: () => FP ? FP.deviceMemory : randomInt(4, 16) });
+    Object.defineProperty(navigator, 'maxTouchPoints', { get: () => FP ? FP.maxTouchPoints : 0 });
 
-    // Screen dimensions (match viewport from context)
-    const width = window.innerWidth;
-    const height = window.innerHeight;
-    Object.defineProperty(screen, 'width', { get: () => width });
-    Object.defineProperty(screen, 'height', { get: () => height });
-    Object.defineProperty(screen, 'availWidth', { get: () => width });
-    Object.defineProperty(screen, 'availHeight', { get: () => height - 40 });
+    // Screen dimensions — use profile if available, else match viewport
+    const screenWidth = FP ? FP.screenWidth : window.innerWidth;
+    const screenHeight = FP ? FP.screenHeight : window.innerHeight;
+    Object.defineProperty(screen, 'width', { get: () => screenWidth });
+    Object.defineProperty(screen, 'height', { get: () => screenHeight });
+    Object.defineProperty(screen, 'availWidth', { get: () => screenWidth });
+    Object.defineProperty(screen, 'availHeight', { get: () => screenHeight - 40 });
     Object.defineProperty(screen, 'colorDepth', { get: () => 24 });
     Object.defineProperty(screen, 'pixelDepth', { get: () => 24 });
 
@@ -422,13 +422,13 @@ async function applyAntiDetectPatches(context: BrowserContext) {
       };
     }
 
-    // Connection type spoofing (consistent values)
+    // Connection type spoofing (from profile if available, else random)
     const connection = (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection;
     if (connection) {
-      const connType = ['wifi', '4g', 'ethernet'][randomInt(0, 2)];
+      const connType = FP ? FP.connectionType : ['wifi', '4g', 'ethernet'][randomInt(0, 2)];
       Object.defineProperty(connection, 'effectiveType', { get: () => connType });
-      Object.defineProperty(connection, 'rtt', { get: () => randomInt(50, 200) });
-      Object.defineProperty(connection, 'downlink', { get: () => randomFloat(5, 50) });
+      Object.defineProperty(connection, 'rtt', { get: () => FP ? FP.connectionRtt : randomInt(50, 200) });
+      Object.defineProperty(connection, 'downlink', { get: () => FP ? FP.connectionDownlink : randomFloat(5, 50) });
     }
 
     // Font fingerprint spoofing (return empty to avoid detection)
@@ -439,23 +439,25 @@ async function applyAntiDetectPatches(context: BrowserContext) {
       });
     }
 
-    // Navigator properties consistency
+    // Navigator properties consistency (appVersion tracks the profile UA)
     Object.defineProperty(navigator, 'vendor', { get: () => 'Google Inc.' });
     Object.defineProperty(navigator, 'product', { get: () => 'Gecko' });
     Object.defineProperty(navigator, 'appCodeName', { get: () => 'Mozilla' });
     Object.defineProperty(navigator, 'appName', { get: () => 'Netscape' });
-    Object.defineProperty(navigator, 'appVersion', { get: () => '5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36' });
+    Object.defineProperty(navigator, 'appVersion', { get: () => ua.replace(/^Mozilla\//, '') });
 
-    // Remove headless-specific properties
+    // Remove headless-specific properties (plugin list from profile if available)
+    const pluginList = FP ? FP.plugins : [
+      { name: 'Chrome PDF Plugin', filename: 'internal-pdf-viewer', description: 'Portable Document Format' },
+      { name: 'Chrome PDF Viewer', filename: 'mhjfbmdgcfjbbpaeojofohoefgiehjai', description: 'Portable Document Format' },
+      { name: 'Native Client', filename: 'internal-nacl-plugin', description: 'Native Client Application' },
+    ];
     Object.defineProperty(navigator, 'plugins', {
       get: () => ({
-        length: 3,
-        item: (i: number) => ({
-          name: ['Chrome PDF Plugin', 'Chrome PDF Viewer', 'Native Client'][i] || '',
-          filename: ['internal-pdf-viewer', 'mhjfbmdgcfjbbpaeojofohoefgiehjai', 'internal-nacl-plugin'][i] || '',
-          description: 'Portable Document Format',
-        }),
-        namedItem: () => null,
+        length: pluginList.length,
+        item: (i: number) => pluginList[i] || null,
+        ...(Object.fromEntries(pluginList.map((p) => [p.name, p]))),
+        namedItem: (name: string) => pluginList.find(p => p.name === name) || null,
       }),
     });
 
@@ -489,6 +491,18 @@ async function applyAntiDetectPatches(context: BrowserContext) {
  * Returns consistent values to match proxy location.
  * For Web Unlocker (global), defaults to Australia.
  */
+function getLocaleForCountry(country: string): string {
+  const geoMap: Record<string, string> = {
+    'global': 'en-AU',
+    'au': 'en-AU',
+    'us': 'en-US',
+    'de': 'de-DE',
+    'gb': 'en-GB',
+    'jp': 'ja-JP',
+  };
+  return geoMap[country] || 'en-AU';
+}
+
 function getGeoForCountry(country: string): { timezone: string; locale: string; geo: { latitude: number; longitude: number } } {
   const geoMap: Record<string, { timezone: string; locale: string; geo: { latitude: number; longitude: number } }> = {
     'global': { timezone: 'Australia/Sydney', locale: 'en-AU', geo: { latitude: -33.8688, longitude: 151.2093 } },
@@ -508,15 +522,38 @@ function getGeoForCountry(country: string): { timezone: string; locale: string; 
 export async function createStealthContext(browser: Browser, opts: LaunchOptions = {}): Promise<BrowserContext> {
   const { viewport, mobile } = opts;
 
-  // Randomize UA and viewport unless explicitly provided
-  const ua = mobile
-    ? 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
-    : pickRandom(UA_POOL);
-  const vp = mobile
-    ? { width: 375, height: 667 }
-    : viewport || pickRandom(VIEWPORT_POOL);
+  // Get fingerprint profile from rotation manager
+  const rotation = getFingerprintRotation();
+  let fp: FingerprintProfile;
 
-  // Get geo settings based on proxy zone
+  if (mobile) {
+    // Mobile profile
+    fp = rotation.generateMobile(Date.now() + Math.floor(Math.random() * 999999));
+  } else if (opts.fingerprint) {
+    // Use explicitly provided profile
+    fp = opts.fingerprint;
+  } else {
+    // Get next rotated profile, optionally matching proxy country
+    let geoBundle: { timezone: string; locale: string; geo: { latitude: number; longitude: number } } | undefined;
+    if (proxyEnabled) {
+      const zone = getNextHealthyZone();
+      if (zone && zone.country && zone.country !== 'global') {
+        const matchingBundle = getGeoForCountry(zone.country);
+        if (matchingBundle && matchingBundle.locale !== 'en-AU') {
+          geoBundle = matchingBundle;
+        } else if (zone.country === 'au') {
+          geoBundle = getGeoForCountry('au');
+        }
+      }
+    }
+    fp = rotation.next(geoBundle);
+  }
+
+  // UA and viewport come from the profile (already set)
+  const ua = fp.userAgent;
+  const vp = { width: fp.screenWidth, height: fp.screenHeight };
+
+  // Get geo settings based on proxy zone (for consistency with UI locale/timezone)
   let geoSettings = getGeoForCountry('au');
   if (proxyEnabled) {
     const zone = getNextHealthyZone();
@@ -528,9 +565,9 @@ export async function createStealthContext(browser: Browser, opts: LaunchOptions
   const contextOpts: any = {
     viewport: vp,
     userAgent: ua,
-    locale: geoSettings.locale,
-    timezoneId: geoSettings.timezone,
-    geolocation: geoSettings.geo,
+    locale: fp.locale,
+    timezoneId: fp.timezone,
+    geolocation: fp.geo,
     permissions: ['geolocation'],
     extraHTTPHeaders: STEALTH_HEADERS,
     bypassCSP: true,
@@ -541,7 +578,7 @@ export async function createStealthContext(browser: Browser, opts: LaunchOptions
   };
 
   const context = await browser.newContext(contextOpts);
-  await applyAntiDetectPatches(context);
+  await applyAntiDetectPatches(context, fp);
   return context;
 }
 
