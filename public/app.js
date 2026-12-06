@@ -707,6 +707,10 @@ document.addEventListener('DOMContentLoaded', () => {
             pollBikefacts();
             loadBikefactsCardQueue();
         }
+        if (target === 'mod-boatfacts') {
+            pollBoatfacts();
+            loadBoatfactsCardQueue();
+        }
         if (target === 'mod-bpoint') {
             pollBpoint();
             loadBpointAiConfig();
@@ -3087,7 +3091,20 @@ function buildCheckoutRetestButton(r) {
     }
 
 
+    // ── BikeFacts Checkout status/results ──
     const bikefactsCardsQueueInput = document.getElementById('bikefacts-cards-queue-input');
+    const boatfactsCardsQueueInput = document.getElementById('boatfacts-cards-queue-input');
+    if (boatfactsCardsQueueInput) {
+        boatfactsCardsQueueInput.addEventListener('paste', () => {
+            setTimeout(() => {
+                const cards = extractCardsFromText(boatfactsCardsQueueInput.value);
+                if (cards.length > 0) {
+                    boatfactsCardsQueueInput.value = cards.map(c => `${c.cardholder_name}|${c.card_number}|${c.expiry_month}|${c.expiry_year}|${c.cvv}`).join('\n');
+                    showToast(`Extracted ${cards.length} BoatFacts card(s)`, '💳', 2000);
+                }
+            }, 0);
+        });
+    }
     if (bikefactsCardsQueueInput) {
         bikefactsCardsQueueInput.addEventListener('paste', () => {
             setTimeout(() => {
@@ -3517,6 +3534,226 @@ function buildCheckoutRetestButton(r) {
                 }
             } catch (e) {
                 console.error('BikeFacts -> PPSR', e);
+                showToast('Failed to send cards to PPSR', '⚠️');
+            }
+        });
+    }
+
+    if (btnBoatfactsLoadCards) {
+        btnBoatfactsLoadCards.addEventListener('click', async () => {
+            haptic();
+            await loadBoatfactsCardQueue();
+        });
+    }
+
+    // ── BoatFacts Checkout status/results ──
+    const btnBoatfactsStart = document.getElementById('btn-boatfacts-start');
+    const btnBoatfactsStop = document.getElementById('btn-boatfacts-stop');
+    const btnBoatfactsLoadCards = document.getElementById('btn-boatfacts-load-cards');
+    const btnBoatfactsSendPpsr = document.getElementById('btn-boatfacts-send-to-ppsr');
+    const boatfactsCardsQueueBody = document.getElementById('boatfacts-cards-queue-body');
+    const boatfactsStatusText = document.getElementById('boatfacts-status-text');
+    const boatfactsProgressText = document.getElementById('boatfacts-progress-text');
+    const boatfactsCurrentText = document.getElementById('boatfacts-current-text');
+    const boatfactsResultsBody = document.getElementById('boatfacts-results-body');
+    const boatfactsConfirmCheckout = document.getElementById('boatfacts-confirm-checkout');
+    let boatfactsPoll = null;
+
+    function parseBoatfactsCardsQueue(text) {
+        if (!text) return [];
+        const cards = extractCardsFromText(text);
+        return cards.map((c, i) => ({
+            id: i,
+            holderName: c.cardholder_name,
+            number: c.card_number,
+            mm: c.expiry_month,
+            yy: c.expiry_year,
+            cvv: c.cvv,
+            status: 'PENDING',
+            confirmed: boatfactsConfirmCheckout ? boatfactsConfirmCheckout.checked : true
+        }));
+    }
+
+    function renderBoatfactsCardQueue(cards) {
+        if (!boatfactsCardsQueueBody) return;
+        if (!cards || cards.length === 0) {
+            boatfactsCardsQueueBody.innerHTML = '<tr><td colspan="4" class="table-empty">No cards loaded.</td></tr>';
+            return;
+        }
+        boatfactsCardsQueueBody.innerHTML = '';
+        cards.forEach((card, i) => {
+            const tr = document.createElement('tr');
+            tr.id = `boatfacts-card-queue-row-${i}`;
+            const fullNum = card.number || card.card_number || '';
+            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${fullNum || '—'}</td><td class="code">${card.mm}/${card.yy}</td><td id="boatfacts-card-queue-status-${i}"><span class="badge">PENDING</span></td><td class="text-muted">${card.holderName || 'Unknown'}</td>`;
+            boatfactsCardsQueueBody.appendChild(tr);
+        });
+    }
+
+    async function loadBoatfactsCardQueue() {
+        if (!boatfactsCardsQueueInput) {
+            if (typeof loadBpointCardsQueue === 'function') { await loadBpointCardsQueue(); }
+            return;
+        }
+        const cards = parseBoatfactsCardsQueue(boatfactsCardsQueueInput.value);
+        if (cards.length === 0) {
+            showToast('No valid cards in queue', '⚠️');
+            return;
+        }
+        try {
+            const res = await fetch('/api/boatfacts/load-cards', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cards })
+            });
+            const d = await res.json();
+            if (d.success) {
+                renderBoatfactsCardQueue(cards);
+                showToast(`${d.count} BoatFacts cards queued`, '💳');
+            } else {
+                showToast(d.error || 'Failed to load cards', '⚠️');
+            }
+        } catch (e) {
+            console.error('BoatFacts load cards', e);
+        }
+    }
+
+    async function pollBoatfacts() {
+        try {
+            const res = await fetch('/api/boatfacts/status');
+            const d = await res.json();
+
+            if (d.is_running) {
+                if (btnBoatfactsStart) btnBoatfactsStart.disabled = true;
+                if (btnBoatfactsStop) btnBoatfactsStop.disabled = false;
+                if (boatfactsStatusText) { boatfactsStatusText.textContent = 'Running'; boatfactsStatusText.className = 'stat-value text-emerald'; }
+                if (!boatfactsPoll) boatfactsPoll = setInterval(pollBoatfacts, 2500);
+            } else {
+                if (btnBoatfactsStart) btnBoatfactsStart.disabled = false;
+                if (btnBoatfactsStop) btnBoatfactsStop.disabled = true;
+                if (boatfactsStatusText) { boatfactsStatusText.textContent = 'Idle'; boatfactsStatusText.className = 'stat-value text-muted'; }
+                if (boatfactsPoll) { clearInterval(boatfactsPoll); boatfactsPoll = null; }
+            }
+
+            const total = d.total || 0;
+            const completed = d.completed || 0;
+            if (boatfactsProgressText) boatfactsProgressText.textContent = `${completed} / ${total}`;
+
+            if (d.current && d.current.organisation) {
+                if (boatfactsCurrentText) boatfactsCurrentText.textContent = `[${d.current.id}] ${d.current.organisation}`;
+            } else if (d.is_running) {
+                if (boatfactsCurrentText) boatfactsCurrentText.textContent = 'Starting…';
+            } else {
+                if (boatfactsCurrentText) boatfactsCurrentText.textContent = '—';
+            }
+
+            const results = d.results || [];
+            if (boatfactsResultsBody) {
+                if (results.length === 0) {
+                    if (!boatfactsResultsBody.querySelector('.table-empty')) {
+                        boatfactsResultsBody.innerHTML = '<tr><td colspan="5" class="table-empty">No results yet.</td></tr>';
+                    }
+                } else {
+                    boatfactsResultsBody.innerHTML = '';
+                    [...results].reverse().forEach(r => {
+                        const tr = document.createElement('tr');
+                        const outcome = r.outcome || r.paymentOutcome || r.status;
+                        const isSiteErr = outcome === 'ERROR' && r.siteError === true;
+                        const badge = outcome === 'APPROVED' ? '<span class="badge badge-live">APPROVED</span>' :
+                            outcome === 'DECLINED' ? '<span class="badge badge-dead">DECLINED</span>' :
+                            outcome === 'BLOCKED' ? '<span class="badge badge-dead">BLOCKED</span>' :
+                            outcome === 'ERROR' ? (isSiteErr
+                                ? '<span class="badge badge-error" title="boatfacts.com.au outage (HTTP 500) — card NOT tested, re-run when the site recovers">SITE ERROR</span>'
+                                : '<span class="badge badge-error">ERROR</span>') :
+                            '<span class="badge badge-error">UNKNOWN</span>';
+                        const cardIcon = (r.outcome === 'APPROVED') ? '✅' : (r.outcome === 'DECLINED' || r.outcome === 'BLOCKED') ? '❌' : '⚠️';
+                        const rawDetails = r.details || r.error || (r.cardDetails || []).join(', ') || '—';
+                        const details = isSiteErr ? 'Site 500 — card not tested, re-run when site recovers' : rawDetails;
+                        const shotPath = r.screenshot || r.screenshotPath;
+                        const screenshot = shotPath ? `<a href="${shotPath}" target="_blank" style="text-decoration:none;font-size:1.1rem;" title="View Screenshot">📸</a>` : '—';
+                        const cardLabel = r.card_last4 ? `•••• ${r.card_last4}` : (r.id ?? '—');
+                        const holder = r.cardholder_name || r.organisation || '—';
+                        tr.innerHTML = `<td class="code">${cardLabel}</td><td style="font-size:0.78rem;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${holder}">${holder}</td><td>${badge}</td><td style="text-align:center;">${cardIcon}</td><td class="text-secondary" style="font-size:0.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${rawDetails}">${details}</td><td>${screenshot}</td>`;
+                        boatfactsResultsBody.appendChild(tr);
+                    });
+                }
+            }
+        } catch (e) { console.error('BoatFacts poll', e); }
+    }
+
+    if (btnBoatfactsStart) {
+        btnBoatfactsStart.addEventListener('click', async () => {
+            hapticHeavy();
+            try {
+                const cards = parseBoatfactsCardsQueue(boatfactsCardsQueueInput?.value || '');
+                if (cards.length > 0) {
+                    const res = await fetch('/api/boatfacts/load-cards', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ cards })
+                    });
+                    const d = await res.json();
+                    if (d.success) renderBoatfactsCardQueue(cards);
+                }
+                const res = await fetch('/api/boatfacts/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+                let startJson = {};
+                try { startJson = await res.json(); } catch (e) { /* empty body */ }
+                if (!res.ok || startJson.success === false) {
+                    showToast(startJson.error || startJson.message || 'BoatFacts is already running', '⚠️', 2500);
+                    pollBoatfacts();
+                    return;
+                }
+                if (!boatfactsPoll) boatfactsPoll = setInterval(pollBoatfacts, 2500);
+                pollBoatfacts();
+                showToast('BoatFacts checkout started', '🚀', 2500);
+            } catch (e) {
+                console.error('BoatFacts start', e);
+                showToast('Failed to start BoatFacts', '⚠️', 2500);
+            }
+        });
+    }
+
+    if (btnBoatfactsStop) {
+        btnBoatfactsStop.addEventListener('click', async () => {
+            haptic();
+            await fetch('/api/boatfacts/stop', { method: 'POST' });
+            setTimeout(pollBoatfacts, 800);
+            showToast('BoatFacts stopping…', '🛑', 2500);
+        });
+    }
+
+    if (btnBoatfactsSendPpsr) {
+        btnBoatfactsSendPpsr.addEventListener('click', async () => {
+            haptic();
+            try {
+                const res = await fetch('/api/cards/vault');
+                const d = await res.json();
+                const cards = Array.isArray(d.cards) ? d.cards : [];
+                if (cards.length === 0) {
+                    showToast('No live cards to send to PPSR', '⚠️');
+                    return;
+                }
+                const payload = cards.map(c => ({
+                    cardholder_name: c.cardholder_name || '',
+                    card_number: c.card_number || '',
+                    expiry_month: c.expiry_month || '',
+                    expiry_year: c.expiry_year || '',
+                    cvv: c.cvv || '',
+                }));
+                const sendRes = await fetch('/api/checkout/load-cards', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ cards: payload })
+                });
+                const sd = await sendRes.json();
+                if (sendRes.ok && sd.success) {
+                    showToast(`${sd.count ?? payload.length} live card(s) queued to PPSR`, '📋');
+                    if (typeof fetchPpsrQueue === 'function') fetchPpsrQueue();
+                } else {
+                    showToast(sd.error || 'Failed to send cards to PPSR', '⚠️');
+                }
+            } catch (e) {
+                console.error('BoatFacts -> PPSR', e);
                 showToast('Failed to send cards to PPSR', '⚠️');
             }
         });

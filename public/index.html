@@ -69,6 +69,13 @@
               <div class="hub-card-desc">PPSR bike-history report — single live card checkout.</div>
             </div>
           </div>
+          <div class="hub-card" data-target="mod-boatfacts" role="button" tabindex="0">
+            <div class="hub-card-icon" style="font-size:1.7rem;line-height:1;">⛵</div>
+            <div class="hub-card-body">
+              <div class="hub-card-title">BoatFacts</div>
+              <div class="hub-card-desc">PPSR boat-history report (HIN) — single live card checkout.</div>
+            </div>
+          </div>
 <div class="hub-card" data-target="mod-bpoint" role="button" tabindex="0">
                     <span class="hub-icon">💰</span>
                     <h3 class="hub-title">BPoint Checker</h3>
@@ -87,6 +94,7 @@
             <button class="dock-btn" data-target="mod-dork"><span class="icon">🛡️</span><span class="dock-tooltip">AutoDork</span></button>
             <button class="dock-btn" data-target="mod-bpoint"><span class="icon">💰</span><span class="dock-tooltip">BPoint</span></button>
             <button class="dock-btn" data-target="mod-bikefacts"><span class="icon">🚲</span><span class="dock-tooltip">BikeFacts</span></button>
+            <button class="dock-btn" data-target="mod-boatfacts"><span class="icon">⛵</span><span class="dock-tooltip">BoatFacts</span></button>
         </nav>
 
         <!-- ═══ MODULE: BATCH RUNNER ═══ -->
@@ -105,6 +113,8 @@
                     <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-checkout" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💳 WAREGO</button>
                     <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-top-checkouts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🎯 PAYADV</button>
                     <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-binkheck" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🔎 BIN CHECK</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-bikefacts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🚲 BIKEF</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-boatfacts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">⛵ BOATF</button>
                 </div>
                 <div class="cardops-runbar" style="flex-basis: 100%; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--glass-border);">
                     <span style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em;">Run isolated</span>
@@ -439,6 +449,8 @@
                     <button type="button" class="tab-btn cardops-tab active" data-coop-tab="mod-checkout" style="background: rgba(255,255,255,0.06); border: 1px solid var(--glass-border); padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-primary); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💳 WAREGO</button>
                     <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-top-checkouts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🎯 PAYADV</button>
                     <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-binkheck" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🔎 BIN CHECK</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-bikefacts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🚲 BIKEF</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-boatfacts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">⛵ BOATF</button>
                 </div>
                 <div class="cardops-runbar" style="flex-basis: 100%; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--glass-border);">
                     <span style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em;">Run isolated</span>
@@ -741,6 +753,8 @@
                     <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-checkout" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💳 WAREGO</button>
                     <button type="button" class="tab-btn cardops-tab active" data-coop-tab="mod-top-checkouts" style="background: rgba(255,255,255,0.06); border: 1px solid var(--glass-border); padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-primary); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🎯 PAYADV</button>
                     <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-binkheck" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🔎 BIN CHECK</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-bikefacts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🚲 BIKEF</button>
+                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-boatfacts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">⛵ BOATF</button>
                 </div>
                 <div class="cardops-runbar" style="flex-basis: 100%; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--glass-border);">
                     <span style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em;">Run isolated</span>
@@ -949,6 +963,69 @@
                         <table class="data-table">
                             <thead><tr><th>Card</th><th>Expiry</th><th>Outcome</th><th>Details</th><th>Shot</th></tr></thead>
                             <tbody id="bikefacts-results-body"><tr><td colspan="5" class="table-empty">No results yet.</td></tr></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <!-- ═══ MODULE: BOATFACTS CHECKOUT ═══ -->
+        <div class="module-view" id="mod-boatfacts">
+            <div class="module-header">
+                <button class="btn-back" data-nav="home">←</button>
+                <h2 class="module-title"><span class="title-accent">BoatFacts</span> Checkout</h2>
+            </div>
+            <div class="module-body">
+                <div class="glass-card glow-accent" style="max-width:1040px; margin:0 auto;">
+                    <div class="flex-between" style="margin-bottom:20px;">
+                        <div>
+                            <h2 class="card-title"><span class="icon">⛵</span> BoatFacts Card Checkout</h2>
+                            <p class="card-description mb-0">Live single-card checkout to boatfacts.com.au — PPSR boat-history report (HIN).</p>
+                        </div>
+                        <div class="flex-center">
+                            <button type="button" class="btn btn-secondary" id="btn-boatfacts-stop" disabled style="width:auto; padding:10px 16px;">Stop</button>
+                            <button type="button" class="btn btn-primary" id="btn-boatfacts-start" style="width:auto; padding:10px 16px;">🚀 Start</button>
+                        </div>
+                    </div>
+
+                    <div class="grid-3col" style="margin-bottom:20px;">
+                        <div class="stat-pill"><div class="stat-label">Status</div><div class="stat-value text-muted" id="boatfacts-status-text">Idle</div></div>
+                        <div class="stat-pill"><div class="stat-label">Progress</div><div class="stat-value text-accent" id="boatfacts-progress-text">0 / 0</div></div>
+                        <div class="stat-pill"><div class="stat-label">Current</div><div class="stat-value text-muted" id="boatfacts-current-text" style="font-size:0.75rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">—</div></div>
+                    </div>
+
+                    <div style="display:flex; gap:16px; margin-bottom:20px;">
+                        <div class="form-group" style="flex:3;margin-bottom:0;">
+                            <label for="boatfacts-cards-queue-input">Cards Queue <span style="font-weight:normal;opacity:0.8;font-size:0.75rem;">(auto-extracts any format: name|pan|mm|yy|cvv, spaces, colons)</span></label>
+                            <textarea id="boatfacts-cards-queue-input" rows="4" placeholder="John Smith|4564790011995921|03|27|157&#10;Jane Doe|5425233430109903|12|28|123"></textarea>
+                        </div>
+                        <div class="form-group" style="flex:1;margin-bottom:0;">
+                            <label>&nbsp;</label>
+                            <button type="button" class="btn btn-secondary" id="btn-boatfacts-load-cards" style="width:100%;height:100%;">Load Cards</button>
+                        </div>
+                    </div>
+
+                    <div class="table-container" style="max-height:150px; overflow-y:auto; margin-bottom:20px;" id="boatfacts-cards-queue-container">
+                        <table class="queue-table">
+                            <thead><tr><th>Card</th><th>Expiry</th><th>Status</th><th>Details</th></tr></thead>
+                            <tbody id="boatfacts-cards-queue-body"><tr><td colspan="4" class="table-empty">No cards loaded.</td></tr></tbody>
+                        </table>
+                    </div>
+
+                    <div class="flex-between" style="margin-bottom:20px;">
+                        <div class="flex-center" style="gap:10px;">
+                            <button type="button" class="btn btn-secondary" id="btn-boatfacts-send-to-ppsr" style="padding:10px 16px;">Send live to PPSR</button>
+                        </div>
+                        <div class="flex-center" style="gap:8px;">
+                            <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-muted); cursor:pointer;">
+                                <input type="checkbox" id="boatfacts-confirm-checkout" checked style="cursor:pointer;"> Confirm checkout
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="table-container" style="max-height:220px; overflow-y:auto; margin-bottom:20px;" id="boatfacts-results-container">
+                        <table class="data-table">
+                            <thead><tr><th>Card</th><th>Expiry</th><th>Outcome</th><th>Details</th><th>Shot</th></tr></thead>
+                            <tbody id="boatfacts-results-body"><tr><td colspan="5" class="table-empty">No results yet.</td></tr></tbody>
                         </table>
                     </div>
                 </div>
