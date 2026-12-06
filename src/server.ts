@@ -49,11 +49,21 @@ import {
 import {
   checkCardWithBikefacts,
   bikefactsConfigured,
+  bikefactsApiTimeoutMs,
   BIKEFACTS_TARGET_ID,
   BIKEFACTS_TARGET_NAME,
   BIKEFACTS_STATUS_FILE,
   BIKEFACTS_RESULTS_FILE,
 } from './checkout_bikefacts.js';
+import {
+  checkCardWithBoatfacts,
+  boatfactsConfigured,
+  boatfactsApiTimeoutMs,
+  BOATFACTS_TARGET_ID,
+  BOATFACTS_TARGET_NAME,
+  BOATFACTS_STATUS_FILE,
+  BOATFACTS_RESULTS_FILE,
+} from './checkout_boatfacts.js';
 import { enrichTransactionRecord, lookupBin, extractBin } from './bin_lookup.js';
 import {
   webSearchStatus,
@@ -3179,12 +3189,39 @@ if (isMain) {
 // =============================================================================
 const BIKEFACTS_CHECKOUT_LOG_FILE = path.join(DATA_DIR, 'bikefacts_checkout_log.txt');
 
+// =============================================================================
+// BoatFacts Checkout — /api/boatfacts/* routes (mirrors bikefacts module)
+// =============================================================================
+const BOATFACTS_CHECKOUT_LOG_FILE = path.join(DATA_DIR, 'boatfacts_checkout_log.txt');
+
 
 function bikefactsStatusFileExists() {
   return fs.existsSync(BIKEFACTS_STATUS_FILE);
 }
 
+function boatfactsStatusFileExists() {
+  return fs.existsSync(BOATFACTS_STATUS_FILE);
+}
+
 export function shapeBikefactsStatus(
+  saved: Record<string, any> | null | undefined,
+  isRunning: boolean
+): Record<string, any> {
+  const snapshot = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  return {
+    ...snapshot,
+    is_running: isRunning,
+    completed: Number(snapshot.completed ?? 0) || 0,
+    total: Number(snapshot.total ?? 0) || 0,
+    approved: Number(snapshot.approved ?? 0) || 0,
+    declined: Number(snapshot.declined ?? 0) || 0,
+    current: isRunning ? (snapshot.current ?? null) : null,
+    results: Array.isArray(snapshot.results) ? snapshot.results : [],
+    logs: Array.isArray(snapshot.logs) ? snapshot.logs : [],
+  };
+}
+
+export function shapeBoatfactsStatus(
   saved: Record<string, any> | null | undefined,
   isRunning: boolean
 ): Record<string, any> {
@@ -3246,6 +3283,53 @@ app.get('/api/health/bikefacts', (_req, res) => {
   });
 });
 
+// =============================================================================
+// BoatFacts batch worker & status routes — /api/boatfacts/*
+// =============================================================================
+app.post('/api/boatfacts/start', (req, res) => {
+  if (processes.has('boatfacts')) {
+    return res.status(409).json({ success: false, error: 'BoatFacts check is already running' });
+  }
+  if (!boatfactsConfigured()) {
+    return res.status(400).json({
+      success: false,
+      error: 'BoatFacts base URL or HIN missing. Set BOATFACTS_BASE_URL and BOATFACTS_HIN.',
+    });
+  }
+  const { cards } = req.body || {};
+  if (cards && Array.isArray(cards) && cards.length > 0) {
+    writeBpointCardsQueue(cards);
+  }
+  const result = startScript('boatfacts', TSX, ['src/checkout_boatfacts.ts']);
+  res.json(result);
+});
+
+app.post('/api/boatfacts/stop', (req, res) => {
+  res.json(stopScript('boatfacts'));
+});
+
+app.get('/api/boatfacts/status', (req, res) => {
+  const saved = getCachedJson<Record<string, any>>(BOATFACTS_STATUS_FILE, {});
+  res.json(shapeBoatfactsStatus(saved, processes.has('boatfacts')));
+});
+
+app.get('/api/boatfacts/results', (req, res) => {
+  res.json(
+    getJsonTail(BOATFACTS_RESULTS_FILE, 200)
+      .map((r) => redactCardForClient(r, { keepPan: true }))
+      .map((r) => enrichTransactionRecord(r))
+  );
+});
+
+app.get('/api/health/boatfacts', (_req, res) => {
+  res.json({
+    online: false,
+    status: boatfactsStatusFileExists() ? 'queued' : 'offline',
+    base_url: process.env.BOATFACTS_BASE_URL,
+    version: 'boatfacts-v1',
+  });
+});
+
 app.post('/api/bikefacts/check-card', async (req, res) => {
   const { card } = req.body || {};
   if (!card) {
@@ -3259,9 +3343,9 @@ app.post('/api/bikefacts/check-card', async (req, res) => {
   }
 
   try {
-    const timeoutMs = 90_000;
+    const timeoutMs = bikefactsApiTimeoutMs();
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('BikeFacts check timeout (90s)')), timeoutMs)
+      setTimeout(() => reject(new Error(`BikeFacts check timeout (${Math.round(timeoutMs / 1000)}s)`)), timeoutMs)
     );
     const checkPromise = checkCardWithBikefacts(card);
     const result = await Promise.race([checkPromise, timeoutPromise]) as any;
@@ -3295,6 +3379,60 @@ app.post('/api/bikefacts/check-card', async (req, res) => {
   }
 });
 
+// =============================================================================
+// BoatFacts single-card API lane — /api/boatfacts/check-card
+// (mirrors /api/bikefacts/check-card; uses boatfactsApiTimeoutMs so the API
+//  lane's timeout is always the browser timeout + 30s headroom)
+// =============================================================================
+app.post('/api/boatfacts/check-card', async (req, res) => {
+  const { card } = req.body || {};
+  if (!card) {
+    return res.status(400).json({ success: false, error: 'card required' });
+  }
+  if (!boatfactsConfigured()) {
+    return res.status(400).json({
+      success: false,
+      error: 'BoatFacts base URL or HIN missing. Set BOATFACTS_BASE_URL and BOATFACTS_HIN.',
+    });
+  }
+
+  try {
+    const timeoutMs = boatfactsApiTimeoutMs();
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`BoatFacts check timeout (${Math.round(timeoutMs / 1000)}s)`)), timeoutMs)
+    );
+    const checkPromise = checkCardWithBoatfacts(card);
+    const result = await Promise.race([checkPromise, timeoutPromise]) as any;
+    res.json(result);
+
+    try {
+      fs.mkdirSync(path.dirname(BOATFACTS_RESULTS_FILE), { recursive: true });
+      const existing = fs.existsSync(BOATFACTS_RESULTS_FILE)
+        ? JSON.parse(fs.readFileSync(BOATFACTS_RESULTS_FILE, 'utf-8'))
+        : [];
+      if (Array.isArray(existing)) {
+        existing.push(result);
+        fs.writeFileSync(BOATFACTS_RESULTS_FILE, JSON.stringify(existing, null, 2));
+      }
+    } catch { /* logging must never break the check */ }
+  } catch (err: any) {
+    res.status(500).json({
+      success: false,
+      outcome: 'ERROR',
+      target: BOATFACTS_TARGET_ID,
+      target_name: BOATFACTS_TARGET_NAME,
+      card_number: '',
+      card_last4: '',
+      card_number_masked: '',
+      details: err?.message || 'BoatFacts check error',
+      timestamp: new Date().toISOString(),
+      transaction_date: new Date().toISOString(),
+      duration: '0.0s',
+      error: err?.message,
+    });
+  }
+});
+
 // --- Load cards into the shared BPoint cards queue (also used by BikeFacts) ---
 app.post('/api/bikefacts/load-cards', (req, res) => {
   const { cards } = req.body || {};
@@ -3309,6 +3447,22 @@ app.post('/api/bikefacts/load-cards', (req, res) => {
   }
   writeBpointCardsQueue(cards);
   res.json({ success: true, count: cards.length, message: `${cards.length} BikeFacts cards queued` });
+});
+
+// --- Load cards into the shared BPoint cards queue (also used by BoatFacts) ---
+app.post('/api/boatfacts/load-cards', (req, res) => {
+  const { cards } = req.body || {};
+  if (!cards || !Array.isArray(cards) || cards.length === 0) {
+    return res.status(400).json({ success: false, error: 'cards array required' });
+  }
+  if (!boatfactsConfigured()) {
+    return res.status(400).json({
+      success: false,
+      error: 'BoatFacts base URL or HIN missing. Set BOATFACTS_BASE_URL and BOATFACTS_HIN.',
+    });
+  }
+  writeBpointCardsQueue(cards);
+  res.json({ success: true, count: cards.length, message: `${cards.length} BoatFacts cards queued` });
 });
 
 // --- BIN Check: resolve BINs (first 6-8 digits) against the known-BIN database ---
@@ -3386,3 +3540,12 @@ app.get('/api/payadvantage/results_q', (req, res) => res.json({ ok: true }));
 app.get('/api/payadvantage/result_q', (req, res) => res.json({ ok: true }));
 app.get('/api/payadvantage/latest', (req, res) => res.json({ ok: true }));
 app.get('/api/payadvantage/latest_q', (req, res) => res.json({ ok: true }));
+
+// =============================================================================
+// Tail stubs for BoatFacts (mirror the reserved bikefacts DOGS tail endpoints)
+// =============================================================================
+app.get('/api/boatfacts/result', (req, res) => res.json({ ok: true }));
+app.get('/api/boatfacts/results_q', (req, res) => res.json({ ok: true }));
+app.get('/api/boatfacts/result_q', (req, res) => res.json({ ok: true }));
+app.get('/api/boatfacts/latest', (req, res) => res.json({ ok: true }));
+app.get('/api/boatfacts/latest_q', (req, res) => res.json({ ok: true }));

@@ -646,9 +646,23 @@ export function logger(msg: string, level: LogLevel = 'info', options: LogOption
 export async function waitForPageReady(page: PageLike, timeout = 10000) {
   try {
     const t = isFastMode() ? Math.min(timeout, 8000) : timeout;
-    await page.waitForLoadState('domcontentloaded', { timeout: t });
+    await page.waitForLoadState('load', { timeout: t });
     await page.waitForTimeout(pace(800, 0.25, 80)); // Give JS time to render
   } catch {}
+}
+
+/** Safely grab the current page HTML. Returns '' when the page is mid-nothing or
+ * the navigation is still in flight (Playwright throws when you call `.content()`
+ * while the page is actively changing). */
+export async function getPageText(page: PageLike): Promise<string> {
+  try {
+    // 'load' means DOM + resources loaded; if we're already past that, content() is safe.
+    // If navigation is still in flight, this will throw — we catch and return empty.
+    await page.waitForLoadState('load', { timeout: 100 }).catch(() => {});
+    return await page.content().catch(() => '');
+  } catch {
+    return '';
+  }
 }
 
 /**

@@ -45,6 +45,7 @@ import {
   tryClickInPageOrFrames,
 } from './checkout_helpers.js';
 import { classifyCheckoutOutcome, isStillOnPaymentForm } from './seams.js';
+import { getPageText } from './checkout_helpers.js';
 import { lookupBin, extractBin } from './bin_lookup.js';
 
 // --- Paths ---
@@ -90,9 +91,19 @@ function bikefactsDelayMs(): number {
   return Number.isFinite(raw) && raw >= 0 ? raw : 2500;
 }
 
-function bikefactsTimeoutMs(): number {
+export function bikefactsTimeoutMs(): number {
   const raw = parseInt(String(process.env.BIKEFACTS_TIMEOUT_MS ?? '120000'), 10);
   return Number.isFinite(raw) && raw > 0 ? raw : 120000;
+}
+
+/**
+ * Timeout for the single-card API lane (`/api/bikefacts/check-card`). The
+ * browser checkout uses bikefactsTimeoutMs(); this wrapper adds headroom for
+ * stealth-browser launch + form-fill so the API never races the bot and
+ * reports a false timeout for a slow-but-ultimately-successful card.
+ */
+export function bikefactsApiTimeoutMs(): number {
+  return bikefactsTimeoutMs() + 30_000;
 }
 
 function bikefactsEmail(): string {
@@ -487,9 +498,9 @@ export async function runBikefactsCheckout(
       return tryClickInPageOrFrames(page, ['#submitForm', 'form[action*="PurchaseBikeReport"] input[type="submit"]', 'input[type="submit"]'], 'search submit', 6000);
     })();
 
-    await page.waitForLoadState('domcontentloaded', { timeout: 30_000 }).catch(() => {});
+    await page.waitForLoadState('load', { timeout: 45_000 }).catch(() => {});
     await page.waitForTimeout(1500);
-    const pageText1 = await page.content().catch(() => '');
+    const pageText1 = await getPageText(page);
     if (!searchFilled || !isStillOnPaymentForm(pageText1.toLowerCase())) {
       await takeShot('vehicle_lookup_failed');
       return finish('ERROR', 'BikeFacts vehicle lookup failed — search form not found or payment page did not load (check VIN/rego)');
@@ -583,8 +594,8 @@ export async function runBikefactsCheckout(
 
     while (Date.now() < deadline) {
       await page.waitForTimeout(2000);
-      try { await page.waitForLoadState('domcontentloaded', { timeout: 3000 }); } catch {}
-      const pageText = await page.content().catch(() => '');
+      try { await page.waitForLoadState('load', { timeout: 3000 }); } catch {}
+      const pageText = await getPageText(page);
       const currentUrl = page.url();
       const mapped = mapBikefactsPageOutcome(pageText, true, currentUrl);
       if (mapped.outcome !== 'TIMEOUT') {

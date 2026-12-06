@@ -85,13 +85,13 @@ describe('checkout helpers', () => {
   });
 
   describe('waitForPageReady', () => {
-    it('resolves when domcontentloaded succeeds', async () => {
+    it('resolves when load event succeeds', async () => {
       const page = {
         waitForLoadState: vi.fn().mockResolvedValue(undefined),
         waitForTimeout: vi.fn().mockResolvedValue(undefined),
       } as any;
       await waitForPageReady(page);
-      expect(page.waitForLoadState).toHaveBeenCalledWith('domcontentloaded', { timeout: 10000 });
+      expect(page.waitForLoadState).toHaveBeenCalledWith('load', { timeout: 10000 });
       expect(page.waitForTimeout).toHaveBeenCalledWith(800);
     });
 

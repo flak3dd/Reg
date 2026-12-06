@@ -38,6 +38,7 @@ import {
 } from './checkout_helpers.js';
 import { popNextPlate, markPlate, getQueue as plateGetQueue, clearQueue as plateClearQueue, setQueue } from './plate_store.js';
 import { lookupBin, extractBin } from './bin_lookup.js';
+import { getPageText } from './checkout_helpers.js';
 
 export {
   getSelectedTerm,
@@ -793,7 +794,7 @@ if (isMain) {
       // Settle paint after AJAX/DOM update, then re-collect so screenshot matches classification.
       await page.waitForTimeout(pace(earlyTerminal ? 1500 : 500, 0.3, 200));
       try {
-        await page.waitForLoadState('domcontentloaded', { timeout: pace(3000, 0.3, 500) });
+        await page.waitForLoadState('load', { timeout: pace(3000, 0.3, 500) });
       } catch {}
       resultText = await collectCheckoutPageText(page);
 
@@ -913,8 +914,8 @@ if (isMain) {
           logger('Saving crash screenshot and HTML...', 'debug', { indent: 2 });
           crashShot = resultScreenshotName(plate, 'crash');
           await page.screenshot({ path: path.join(screenshotsDir, crashShot) });
-          const html = await page.content();
-          fs.writeFileSync(path.join(screenshotsDir, crashShot.replace(/\.png$/, '.html')), html);
+          const html = await getPageText(page);
+          if (html) fs.writeFileSync(path.join(screenshotsDir, crashShot.replace(/\.png$/, '.html')), html);
         }
       } catch {}
       if (fs.existsSync(pendingPaymentFile)) {
