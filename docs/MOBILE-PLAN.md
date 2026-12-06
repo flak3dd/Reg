@@ -4,7 +4,7 @@
 **Date:** 2026-09-18  
 **Status:** Plan (not implemented)  
 **Target:** **iPhone only** (iOS 17+) — not Android, not iPad-first  
-**Audience:** Operators steering Rego / PPSR / Checkout / BPoint from an iPhone away from a desk
+**Audience:** Operators steering Rego / PPSR / Checkout from an iPhone away from a desk
 
 ---
 
@@ -56,7 +56,7 @@
 
 ### Non-goals (v1)
 - Bulk card paste / vault export  
-- AutoDork builder / PortBeacon deep config  
+- PortBeacon deep config  
 - On-device browser automation  
 - Android parity  
 
@@ -87,9 +87,9 @@ Exactly **5 tabs** (HIG-friendly):
 
 1. **Home** — status mosaic + Attention inbox  
 2. **Rego** — live plate hero, metrics, Start/Stop, hits  
-3. **Pay** — segmented: Checkout | BPoint | Direct | Flow  
-4. **Logs** — VIN / Plates / Checkout / BPoint  
-5. **More** — System, AutoDork (read-only), PortBeacon, Settings, Logout  
+3. **Pay** — segmented: Checkout | Direct | Flow  
+4. **Logs** — VIN / Plates / Checkout  
+5. **More** — System, PortBeacon, Settings, Logout  
 
 ### Desktop module → iPhone
 
@@ -97,9 +97,9 @@ Exactly **5 tabs** (HIG-friendly):
 |---|---|
 | Hub portal | Home |
 | Rego | Rego tab |
-| Checkout / BPoint / Direct / Flow | Pay segments |
+| Checkout / Direct / Flow | Pay segments |
 | Database Logs | Logs |
-| System / Dork / PortBeacon / Settings | More |
+| System / PortBeacon / Settings | More |
 
 ### Navigation patterns (UIKit-ish)
 - Tab roots with stack navigators  
@@ -119,7 +119,7 @@ Exactly **5 tabs** (HIG-friendly):
 - Soft re-auth on 401  
 
 ### Home
-- Cards: Rego / Checkout / BPoint / PPSR / Proxy (idle · running · error)  
+- Cards: Rego / Checkout / PPSR / Proxy (idle · running · error)  
 - Attention list: pending authorize, failures, maintenance  
 - Tap → deep link into tab + sheet  
 

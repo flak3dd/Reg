@@ -22,7 +22,7 @@ The orchestrated card-checking pipeline, in order:
 2. **PPSR** — dead-card list prep for the $2 confirmation searches (interactive batch).
 3. **WAREGO** — WA rego checkout running on the **live list** (explicit `cards` config wins; otherwise the vault populated by PAYADV feeds the checkout queue).
 
-Stage flags: `{ payadv, ppsr, warego }` — legacy `scan`/`checkout`/`bpoint` flags map onto the new pipeline (`checkout → warego`).
+Stage flags: `{ payadv, ppsr, warego }` — legacy `scan`/`checkout` flags map onto the new pipeline (`checkout → warego`).
 
 ---
 

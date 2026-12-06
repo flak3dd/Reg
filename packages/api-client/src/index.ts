@@ -18,10 +18,6 @@ export interface MobileSummary {
     pendingAuthorize: boolean;
     authorizedCount: number;
   };
-  bpoint: {
-    status: 'idle' | 'running' | 'error';
-    queueLength: number;
-  };
   ppsr: {
     status: 'idle' | 'ready' | 'error';
     totalChecked: number;
@@ -59,7 +55,7 @@ export interface RegoStatusDto {
 }
 
 export interface PayStatusDto {
-  mode: 'checkout' | 'bpoint' | 'direct' | 'flow';
+  mode: 'checkout' | 'direct' | 'flow';
   active_plate?: string;
   waiting_for_card: boolean;
   cards_queue_count: number;
@@ -79,7 +75,7 @@ export interface PayStatusDto {
 
 export interface LogEntryDto {
   id: string;
-  source: 'vin' | 'plates' | 'checkout' | 'bpoint';
+  source: 'vin' | 'plates' | 'checkout';
   timestamp: string;
   level: 'info' | 'success' | 'warning' | 'error';
   message: string;

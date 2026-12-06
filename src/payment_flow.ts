@@ -69,7 +69,6 @@ export interface PaymentFlowCounts {
   checkout_failed: number;
   vault_cards: number;
   ppsr_dead_cards: number;
-  bpoint_results: number;
   payadv_approved: number;
   payadv_declined: number;
 }
@@ -125,7 +124,7 @@ function iso(d: Date): string {
   return d.toISOString();
 }
 
-/** Map legacy stage flags (scan/checkout/bpoint) onto the new pipeline. */
+/** Map legacy stage flags (scan/checkout) onto the new pipeline. */
 function normalizeStages(raw: any): PaymentFlowStageFlags {
   const r = raw || {};
   return {
@@ -185,8 +184,6 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
   const vaultFile = path.join(deps.dataDir, 'live_card_vault.json');
   const ppsrCardsFile = path.join(deps.rootDir, 'ppsr', 'input_cards.txt');
   const checkoutResultsFile = path.join(deps.resultsDir, 'wa_checkout', 'wa_checkout_results.json');
-  const bpointResultsFile = path.join(deps.resultsDir, 'bpoint', 'bpoint_results.json');
-  const bpointQueueFile = path.join(deps.rootDir, 'bpoint', 'cards_queue.txt');
   const regoStatusFile = path.join(deps.dataDir, 'rego_status.json');
   const waHitsTxt = path.join(deps.resultsDir, 'wa_scanner', 'wa_hits.txt');
 
@@ -235,7 +232,6 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
         checkout_failed: 0,
         vault_cards: 0,
         ppsr_dead_cards: 0,
-        bpoint_results: 0,
         payadv_approved: 0,
         payadv_declined: 0,
         ...(saved.counts || {}),
@@ -275,7 +271,6 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
   function refreshCounts() {
     const vault = safeJsonRead<any[]>(vaultFile, []);
     const checkoutResults = safeJsonRead<any[]>(checkoutResultsFile, []);
-    const bpointResults = safeJsonRead<any[]>(bpointResultsFile, []);
     const rego = safeJsonRead<any>(regoStatusFile, {});
     let success = 0;
     let failed = 0;
@@ -294,7 +289,6 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
       checkout_failed: failed,
       vault_cards: Array.isArray(vault) ? vault.length : 0,
       ppsr_dead_cards: countLines(ppsrCardsFile),
-      bpoint_results: Array.isArray(bpointResults) ? bpointResults.length : 0,
     };
   }
 
@@ -349,7 +343,7 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
     return true;
   }
 
-  /** Cards for the PAYADV stage: explicit config → WA card queue → shared BPoint queue. */
+  /** Cards for the PAYADV stage: explicit config → WA card queue → shared queue. */
   function collectPayadvCards(): { cards: FlowCard[]; source: string } {
     const fromConfig = parseCardLines(state.config.cards);
     if (fromConfig.length > 0) return { cards: fromConfig, source: 'config' };
@@ -366,12 +360,6 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
         }));
       if (cards.length > 0) return { cards, source: 'WA card queue' };
     }
-    try {
-      if (fs.existsSync(bpointQueueFile)) {
-        const shared = parseCardLines(fs.readFileSync(bpointQueueFile, 'utf8'));
-        if (shared.length > 0) return { cards: shared, source: 'shared cards queue' };
-      }
-    } catch {}
     return { cards: [], source: 'none' };
   }
 
@@ -601,7 +589,7 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
     }
 
     // Conflict if a manual child is already running
-    for (const key of ['rego_finder', 'checkout', 'bpoint', 'payadvantage'] as const) {
+    for (const key of ['rego_finder', 'checkout', 'payadvantage'] as const) {
       if (deps.isProcessRunning(key)) {
         state.last_error = `${key} is already running — stop it before starting Full Flow`;
         state.message = state.last_error;
@@ -634,7 +622,6 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
         checkout_failed: 0,
         vault_cards: 0,
         ppsr_dead_cards: 0,
-        bpoint_results: 0,
         payadv_approved: 0,
         payadv_declined: 0,
       },
@@ -671,7 +658,7 @@ export function createPaymentFlowController(deps: PaymentFlowDeps) {
     }
     log('Stop requested — killing child stages');
     state.running = false; // aborts the in-process PAYADV job loop
-    for (const key of ['rego_finder', 'checkout', 'bpoint', 'payadvantage']) {
+    for (const key of ['rego_finder', 'checkout', 'payadvantage']) {
       if (deps.isProcessRunning(key)) deps.stopScript(key);
     }
     finish('stopped', 'Stopped by user');

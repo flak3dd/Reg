@@ -11,9 +11,7 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap"></noscript>
     <link rel="stylesheet" href="/style.css?v=27">
-    <link rel="stylesheet" href="/dork_style.css?v=27">
     <link rel="stylesheet" href="/portbeacon_style.css?v=27">
-    <!-- Chart.js + dorkLibrary.js deferred until AutoDork module opens (see app.js ensureDorkAssets) -->
 </head>
 <body>
     <!-- Animated Mesh Background -->
@@ -57,11 +55,6 @@
                     <h3 class="hub-title">System Logs</h3>
                     <span class="hub-sub">Worker diagnostics</span>
                 </div>
-                <div class="hub-card" data-target="mod-dork" role="button" tabindex="0">
-                    <span class="hub-icon">🛡️</span>
-                    <h3 class="hub-title">AutoDork Scan</h3>
-                    <span class="hub-sub">Footprint recon</span>
-                </div>
                 <div class="hub-card" data-target="mod-bikefacts" role="button" tabindex="0">
             <div class="hub-card-icon" style="font-size:1.7rem;line-height:1;">🚲</div>
             <div class="hub-card-body">
@@ -76,11 +69,6 @@
               <div class="hub-card-desc">PPSR boat-history report (HIN) — single live card checkout.</div>
             </div>
           </div>
-<div class="hub-card" data-target="mod-bpoint" role="button" tabindex="0">
-                    <span class="hub-icon">💰</span>
-                    <h3 class="hub-title">BPoint Checker</h3>
-                    <span class="hub-sub">Multi-biller run</span>
-                </div>
             </div>
         </section>
 
@@ -91,8 +79,6 @@
             <button class="dock-btn" data-target="mod-rego"><span class="icon">🚗</span><span class="dock-tooltip">Plates</span></button>
             <button class="dock-btn" data-target="mod-logs"><span class="icon">📜</span><span class="dock-tooltip">Logs</span></button>
             <button class="dock-btn" data-target="mod-syslogs"><span class="icon">🖥️</span><span class="dock-tooltip">System</span></button>
-            <button class="dock-btn" data-target="mod-dork"><span class="icon">🛡️</span><span class="dock-tooltip">AutoDork</span></button>
-            <button class="dock-btn" data-target="mod-bpoint"><span class="icon">💰</span><span class="dock-tooltip">BPoint</span></button>
             <button class="dock-btn" data-target="mod-bikefacts"><span class="icon">🚲</span><span class="dock-tooltip">BikeFacts</span></button>
             <button class="dock-btn" data-target="mod-boatfacts"><span class="icon">⛵</span><span class="dock-tooltip">BoatFacts</span></button>
         </nav>
@@ -133,7 +119,7 @@
                         <div>
                             <div style="font-weight: 600; color: #f59e0b; font-size: 0.95rem;">Australian Government PPSR Maintenance Active (Wednesdays 9:00 PM – 11:59 PM AEST)</div>
                             <div style="color: var(--text-secondary); font-size: 0.82rem; margin-top: 4px; line-height: 1.4;">
-                                The federal PPSR portal (<code style="font-size: 0.8rem; color: var(--accent-cyan);">transact.ppsr.gov.au</code>) is offline for routine maintenance until midnight Canberra time. Live VIN search charges cannot be processed by the government portal right now. <strong>Your cards are NOT declined.</strong> You can use the <strong>Checkout</strong> or <strong>BPoint</strong> modules to test cards.
+                                The federal PPSR portal (<code style="font-size: 0.8rem; color: var(--accent-cyan);">transact.ppsr.gov.au</code>) is offline for routine maintenance until midnight Canberra time. Live VIN search charges cannot be processed by the government portal right now. <strong>Your cards are NOT declined.</strong> You can use the <strong>Checkout</strong> module to test cards.
                             </div>
                         </div>
                     </div>
@@ -627,7 +613,6 @@
                                     <span id="vault-count-badge" style="background:rgba(46,204,113,0.15); color:var(--emerald); padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:700;">0</span>
                                 </div>
                                 <div style="display:flex; gap:8px;">
-                                    <button type="button" class="btn btn-secondary" id="btn-vault-export-bpoint" style="width:auto; padding:6px 12px; font-size:0.78rem;">📤 Export to BPoint</button>
                                     <button type="button" class="btn-icon btn-danger" id="btn-vault-clear" style="padding:6px 10px; font-size:0.78rem;">🗑️</button>
                                 </div>
                             </div>
@@ -668,74 +653,6 @@
             </div>
         </div>
 
-        <!-- ═══ MODULE: BPOINT CHECKER ═══ -->
-        <div class="module-view" id="mod-bpoint">
-            <div class="module-header">
-                <button class="btn-back" data-nav="home">←</button>
-                <h2 class="module-title"><span class="title-accent">BPoint</span> Checker</h2>
-            </div>
-            <div class="module-body">
-                <div class="glass-card glow-accent" style="max-width:1040px; margin:0 auto;">
-                    <div class="flex-between" style="margin-bottom:20px;">
-                        <div>
-                            <h2 class="card-title"><span class="icon">💰</span> BPoint Checkout Automation</h2>
-                            <p class="card-description mb-0">Automated multi-step BPoint checkout across all billers with live card integration.</p>
-                        </div>
-                        <div class="flex-center">
-                            <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-muted); margin-right:8px; cursor:pointer;" title="Enable AI-powered field classification, outcome detection, error correction, and smart card selection">
-                                <input type="checkbox" id="bpoint-ai-toggle" checked style="cursor:pointer;"> 🤖 AI Assist
-                            </label>
-                            <button type="button" class="btn btn-secondary" id="btn-bpoint-stop" disabled style="width:auto; padding:10px 16px;">Stop</button>
-                            <button type="button" class="btn btn-primary" id="btn-bpoint-start" style="width:auto; padding:10px 16px;">🚀 Start</button>
-                        </div>
-                    </div>
-
-                    <div class="grid-3col" style="margin-bottom:20px;">
-                        <div class="stat-pill"><div class="stat-label">Status</div><div class="stat-value text-muted" id="bpoint-status-text">Idle</div></div>
-                        <div class="stat-pill"><div class="stat-label">Progress</div><div class="stat-value text-accent" id="bpoint-progress-text">0 / 0</div></div>
-                        <div class="stat-pill"><div class="stat-label">Current</div><div class="stat-value text-muted" id="bpoint-current-text" style="font-size:0.75rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">—</div></div>
-                    </div>
-
-                    <div style="display:flex; gap:16px; margin-bottom:20px;">
-                        <div class="form-group" style="flex:3;margin-bottom:0;">
-                            <label for="bpoint-cards-queue-input">Cards Queue <span style="font-weight:normal;opacity:0.8;font-size:0.75rem;">(auto-extracts any format: name|pan|mm|yy|cvv, spaces, colons)</span></label>
-                            <textarea id="bpoint-cards-queue-input" rows="4" placeholder="John Smith|4564790011995921|03|27|157&#10;Jane Doe|5425233430109903|12|28|123"></textarea>
-                        </div>
-                        <div class="form-group" style="flex:1;margin-bottom:0;">
-                            <label>&nbsp;</label>
-                            <button type="button" class="btn btn-secondary" id="btn-bpoint-load-cards" style="width:100%;height:100%;">Load Cards</button>
-                        </div>
-                    </div>
-
-                    <div class="table-container" style="max-height:150px; overflow-y:auto; margin-bottom:20px;" id="bpoint-cards-queue-container">
-                        <table class="queue-table">
-                            <thead><tr><th>Card</th><th>Expiry</th><th>Status</th><th>Details</th></tr></thead>
-                            <tbody id="bpoint-cards-queue-body"><tr><td colspan="4" class="table-empty">No cards loaded.</td></tr></tbody>
-                        </table>
-                    </div>
-
-                    <div style="margin-bottom:20px; padding:16px 20px; background:rgba(0,0,0,0.2); border:1px solid var(--border-glow); border-radius:12px;">
-                        <div class="flex-between" style="margin-bottom:10px;">
-                            <div style="font-size:0.85rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em;">Scan Progress</div>
-                            <span id="bpoint-eta" style="font-size:0.85rem; color:var(--text-secondary);">ETA: —</span>
-                        </div>
-                        <div style="width:100%; height:8px; background:rgba(255,255,255,0.05); border-radius:4px; overflow:hidden;">
-                            <div id="bpoint-progress-bar" style="height:100%; width:0%; background:linear-gradient(90deg, var(--accent-primary), var(--accent-success)); border-radius:4px; transition:width 0.5s ease;"></div>
-                        </div>
-                    </div>
-
-                    <div class="grid-2col" style="grid-template-columns:1.5fr 1fr;">
-                        <div class="table-container" style="max-height:400px; overflow-y:auto; margin-top:0;">
-                            <table class="data-table"><thead><tr><th>ID</th><th>Organisation</th><th>Outcome</th><th>Card</th><th>Details</th><th>Shot</th><th>Fast Load</th></tr></thead><tbody id="bpoint-results-body"><tr><td colspan="7" class="table-empty">No results yet.</td></tr></tbody></table>
-                        </div>
-                        <div class="table-container" style="max-height:400px; margin-top:0; display:flex; flex-direction:column; background:rgba(0,0,0,0.15);">
-                            <div style="padding:10px 14px; border-bottom:1px solid var(--glass-border); font-weight:600; color:var(--cyan); font-size:0.82rem; text-transform:uppercase; letter-spacing:0.06em;">Terminal</div>
-                            <pre id="bpoint-logs-body" style="padding:12px; margin:0; font-family:var(--font-mono); font-size:0.8rem; color:var(--text-secondary); white-space:pre-wrap; overflow-y:auto; flex:1;">Waiting to start…</pre>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
 
         <!-- ═══ MODULE: TOP 5 DIRECT CHECKOUTS ═══ -->
         <div class="module-view" id="mod-top-checkouts">
@@ -1044,7 +961,6 @@
                         <button type="button" class="tab-btn active" data-db-tab="vin" style="background: rgba(255,255,255,0.06); border: 1px solid var(--glass-border); padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-primary); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🔍 VIN Searches</button>
                         <button type="button" class="tab-btn" data-db-tab="plates" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🚗 Plate Finds</button>
                         <button type="button" class="tab-btn" data-db-tab="checkout" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💳 Checkout Logs</button>
-                        <button type="button" class="tab-btn" data-db-tab="bpoint" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💰 BPoint Logs</button>
                         <button type="button" class="tab-btn" data-db-tab="payadv" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🎯 PAYADV Logs</button>
                     </div>
 
@@ -1092,17 +1008,8 @@
                         </div>
                     </div>
 
-                    <!-- Tab 4: BPoint Logs -->
-                    <div id="db-tab-bpoint" class="db-tab-content" style="display: none;">
-                        <div class="table-container" style="max-height:600px; overflow-y:auto; margin-top:0;">
-                            <table class="data-table">
-                                <thead style="position:sticky;top:0;z-index:10;"><tr><th>ID</th><th>Organisation</th><th>Outcome</th><th>Transaction Date</th><th>Card & BIN Info</th><th>Details</th><th>Screenshot</th></tr></thead>
-                                <tbody id="bpoint-history-table-body"><tr><td colspan="7" class="table-empty">No BPoint records yet.</td></tr></tbody>
-                            </table>
-                        </div>
-                    </div>
 
-                    <!-- Tab 5: PAYADV Logs -->
+                    <!-- Tab 4: PAYADV Logs -->
                     <div id="db-tab-payadv" class="db-tab-content" style="display: none;">
                         <div class="table-container" style="max-height:600px; overflow-y:auto; margin-top:0;">
                             <table class="data-table">
@@ -1135,449 +1042,6 @@
                     </div>
                     <pre id="syslogs-body" style="background:rgba(0,0,0,0.35); padding:18px; border-radius:var(--radius-md); color:var(--text-secondary); height:520px; overflow-y:auto; font-family:var(--font-mono); white-space:pre-wrap; font-size:0.82rem; border:1px solid var(--glass-border);">Loading logs…</pre>
                 </div>
-            </div>
-        </div>
-
-        <!-- ═══ MODULE: AUTODORK ═══ -->
-        <div class="module-view" id="mod-dork">
-            <div class="module-header">
-                <button class="btn-back" data-nav="home">←</button>
-                <h2 class="module-title"><span class="title-accent">Auto</span>Dork Scan</h2>
-            </div>
-            <div class="module-body" style="padding: 0; max-width: 100%; width: 100%;">
-                <div class="dork-app">
-                    <!-- Sidebar Navigation -->
-                    <aside class="sidebar">
-                      <div class="logo-container">
-                        <div class="logo-icon">AD</div>
-                        <div class="logo-text">AUTODORK</div>
-                      </div>
-                      <nav class="nav-links">
-                        <div class="nav-item active" id="dork-nav-dashboard" onclick="switchDorkTab('dork-dashboard')">
-                          <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"/></svg>
-                          <span>Dashboard</span>
-                        </div>
-                        <div class="nav-item" id="dork-nav-builder" onclick="switchDorkTab('dork-builder')">
-                          <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
-                          <span>Dork Builder</span>
-                        </div>
-                        <div class="nav-item" id="dork-nav-library" onclick="switchDorkTab('dork-library')">
-                          <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25"/></svg>
-                          <span>Dork Library</span>
-                        </div>
-                        <div class="nav-item" id="dork-nav-settings" onclick="switchDorkTab('dork-settings')">
-                          <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.43l-1.003.828c-.293.241-.438.613-.43.992a7.723 7.723 0 010 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.43l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.991l-1.004-.827a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.28z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                          <span>Settings</span>
-                        </div>
-                      </nav>
-                      <div class="sidebar-footer">
-                        <div class="status-indicator"></div>
-                        <div class="status-text">System operational</div>
-                      </div>
-                    </aside>
-
-                    <!-- Main Content -->
-                    <main class="main-content">
-                      
-                      <!-- PAGE: DASHBOARD -->
-                      <div id="dork-dashboard-page" class="page active">
-                        <header class="page-header">
-                          <div class="page-title">
-                            <h1>Scanner Dashboard</h1>
-                            <p>Define targets and analyze search vulnerability footprint.</p>
-                          </div>
-                          <div class="header-actions">
-                            <button class="btn btn-secondary" onclick="exportDorkData('json')">Export JSON</button>
-                            <button class="btn btn-secondary" onclick="exportDorkData('csv')">Export CSV</button>
-                          </div>
-                        </header>
-
-                        <!-- Configuration/Control Card -->
-                        <div class="input-panel glass">
-                          <div class="form-group">
-                            <label for="target-domain">Target Domain</label>
-                            <div class="input-with-button">
-                              <input type="text" id="target-domain" placeholder="e.g. example.com" value="">
-                              <button class="btn btn-primary" id="start-scan-btn" onclick="toggleDorkScan()">Start Footprint Scan</button>
-                              <button class="btn btn-secondary" id="launch-all-btn" onclick="launchAllDorks()" style="width: auto; padding: 12px 18px;">🌐 Launch All (Sequential)</button>
-                            </div>
-                            <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 8px;" id="api-status-hint">
-                              ⚠️ API keys not set. Scan will generate launch links to open tabs manually.
-                            </p>
-                          </div>
-
-                          <!-- Search API credentials — swap a suspended account without a restart -->
-                          <div class="form-group" style="margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-subtle);">
-                            <label for="dork-cred-api-key">🔑 Search API Credentials <span id="dork-cred-current" style="font-weight: 400; font-size: 0.78rem; color: var(--text-muted);"></span></label>
-                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                              <input type="password" id="dork-cred-api-key" placeholder="Bright Data API key (blank = keep)" autocomplete="off">
-                              <input type="text" id="dork-cred-serp-zone" placeholder="SERP zone (blank = keep)" autocomplete="off">
-                              <input type="text" id="dork-cred-customer" placeholder="Browser customer (blank = keep)" autocomplete="off">
-                              <input type="text" id="dork-cred-zone" placeholder="Browser zone (blank = keep)" autocomplete="off">
-                            </div>
-                            <div class="input-with-button" style="margin-top: 8px;">
-                              <input type="password" id="dork-cred-zone-pass" placeholder="Browser zone password (blank = keep)" autocomplete="off">
-                              <button type="button" class="btn btn-primary" id="dork-cred-save">💾 Save</button>
-                            </div>
-                            <p style="font-size: 0.78rem; color: var(--text-muted); margin-top: 8px;">
-                              Applies to the server-side scan engine immediately (no restart) — fixes 403 Auth Failed / customer_suspended by swapping in a new account.
-                            </p>
-                          </div>
-
-                          <div class="form-group">
-                            <label for="target-keywords">Target Keywords (optional)</label>
-                            <div class="input-with-button">
-                              <input type="text" id="target-keywords" placeholder="e.g. DB_PASSWORD, invoice, AKIA, passport">
-                              <button class="btn btn-primary" id="keyword-scan-btn" onclick="runKeywordOnlyScan()" style="width: auto; padding: 12px 18px; white-space: nowrap;" title="Runs one site:&lt;domain&gt; &quot;keyword&quot; dork per keyword and skips the template library">🎯 Run Keyword Dorks</button>
-                            </div>
-                            <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 8px;">
-                              Comma-separated. Each keyword becomes its own
-                              <code>site:&lt;domain&gt; "keyword"</code> dork, and every result page is fetched and
-                              read for the keyword plus exploit evidence.
-                            </p>
-                            <label style="display: flex; align-items: center; gap: 10px; margin-top: 10px; font-weight: 500; color: var(--text-secondary); cursor: pointer;">
-                              <input type="checkbox" id="scan-probe" checked style="width: auto; margin: 0; accent-color: var(--accent-primary);">
-                              <span>Fetch result pages and scan their content for secrets</span>
-                            </label>
-                            <label style="display: flex; align-items: center; gap: 10px; margin-top: 6px; font-weight: 500; color: var(--text-secondary); cursor: pointer;">
-                              <input type="checkbox" id="scan-auto" checked style="width: auto; margin: 0; accent-color: var(--accent-primary);">
-                              <span>Auto-discover subdomain dorks (<code>site:*.</code>&lt;domain&gt; sweeps)</span>
-                            </label>
-                            <label style="display: flex; align-items: center; gap: 10px; margin-top: 6px; font-weight: 500; color: var(--text-secondary); cursor: pointer;">
-                              <input type="checkbox" id="scan-keywords-only" style="width: auto; margin: 0; accent-color: var(--accent-primary);">
-                              <span>Run keyword dorks only (skip the template library)</span>
-                            </label>
-                          </div>
-
-                          <div class="form-group" style="margin-bottom: 0;">
-                            <label>Active Categories</label>
-                            <div class="category-filters" id="dashboard-filters">
-                              <!-- JS Populated Badges -->
-                            </div>
-                          </div>
-                        </div>
-
-                        <!-- Dashboard Layout: Left table, Right stats/charts -->
-                        <div class="dashboard-layout">
-                          <!-- Live Scan Feed -->
-                          <div class="results-panel glass">
-                            <div class="panel-header">
-                              <div class="panel-title">
-                                <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17.25v1.007a3 3 0 01-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0115 18.257V17.25m6-12V15a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 15V5.25m18 0A2.25 2.25 0 0018.75 3H5.25A2.25 2.25 0 003 5.25m18 0V12a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 12V5.25"/></svg>
-                                Dork Footprint Scan Logs
-                              </div>
-                              <span id="scan-progress-label" style="font-size: 0.85rem; color: var(--text-muted);">Idle</span>
-                            </div>
-
-                            <!-- Radar pulse placeholder when scanning -->
-                            <div id="radar-loader" class="radar-container" style="display: none;">
-                              <div class="radar">
-                                <span class="radar-logo">SCANNING</span>
-                              </div>
-                              <p style="color: var(--text-muted); font-size: 0.9rem;">Executing query modules...</p>
-                            </div>
-
-                            <div class="table-container" id="results-table-container">
-                              <table>
-                                <thead>
-                                  <tr>
-                                    <th>Module / Query</th>
-                                    <th>Category</th>
-                                    <th>Risk</th>
-                                    <th>Result / Action</th>
-                                  </tr>
-                                </thead>
-                                <tbody id="results-tbody">
-                                  <tr>
-                                    <td colspan="4" style="text-align: center; color: var(--text-muted);">
-                                      No scan execution data. Set target domain above to begin.
-                                    </td>
-                                  </tr>
-                                </tbody>
-                              </table>
-                            </div>
-
-                            <!-- AutoDork Scanner Terminal Log Feed -->
-                            <div class="table-container" style="max-height:180px; margin-top:20px; display:flex; flex-direction:column; background:rgba(0,0,0,0.15); border:1px solid var(--border-glow); border-radius:8px;">
-                              <div style="padding:10px 14px; border-bottom:1px solid var(--border-glow); font-weight:600; color:var(--accent-primary); font-size:0.82rem; text-transform:uppercase; letter-spacing:0.06em; display:flex; justify-content:space-between; align-items:center;">
-                                <span>🖥️ Live Footprint Terminal</span>
-                                <button type="button" class="btn-icon" onclick="clearDorkLogs()" style="padding: 2px 8px; font-size: 0.75rem;">Clear</button>
-                              </div>
-                              <pre id="dork-logs-body" style="padding:12px; margin:0; font-family:var(--font-family-mono); font-size:0.8rem; color:var(--text-secondary); white-space:pre-wrap; overflow-y:auto; height:130px;">Waiting to begin scan…</pre>
-                            </div>
-                          </div>
-
-                          <!-- Charts Side Panel -->
-                          <div style="display: flex; flex-direction: column; gap: 32px;">
-                            <div class="stat-card glass success">
-                              <div class="stat-label">Total Dorks Loaded</div>
-                              <div class="stat-value" id="stat-total-dorks">12</div>
-                            </div>
-                            
-                            <div class="stat-card glass critical">
-                              <div class="stat-label">High/Critical Alerts</div>
-                              <div class="stat-value" id="stat-alerts">0</div>
-                            </div>
-
-                            <div class="stat-card glass">
-                              <div class="stat-label">Exposure Risk Score</div>
-                              <div class="stat-value" id="stat-risk-score">0</div>
-                            </div>
-
-                            <div class="stat-card glass success">
-                              <div class="stat-label">Unique Hosts Hit</div>
-                              <div class="stat-value" id="stat-unique-hosts">0</div>
-                            </div>
-
-                            <div class="stat-card glass">
-                              <div class="stat-label">Body Matches / Pages Read</div>
-                              <div class="stat-value" id="stat-content-hits">0/0</div>
-                            </div>
-
-                            <div class="chart-card glass">
-                              <div class="panel-title" style="margin-bottom: 20px;">Risk Profile Distribution</div>
-                              <div class="chart-container">
-                                <canvas id="riskChart"></canvas>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      <!-- PAGE: DORK BUILDER -->
-                      <div id="dork-builder-page" class="page">
-                        <header class="page-header">
-                          <div class="page-title">
-                            <h1>Visual Dork Builder</h1>
-                            <p>Construct customized, complex search engine queries interactively.</p>
-                          </div>
-                        </header>
-
-                        <div class="glass" style="padding: 30px;">
-                          <div class="builder-grid">
-                            <div class="form-group">
-                              <label for="build-target">Target Domain (site:)</label>
-                              <input type="text" id="build-target" placeholder="example.com" oninput="updateDorkBuilder()">
-                            </div>
-                            <div class="form-group">
-                              <label for="build-filetype">File Type (filetype:)</label>
-                              <select id="build-filetype" onchange="updateDorkBuilder()">
-                                <option value="">-- Select or Type below --</option>
-                                <option value="sql">SQL Dump (.sql)</option>
-                                <option value="env">Environment (.env)</option>
-                                <option value="conf">Config (.conf, .config)</option>
-                                <option value="log">Logs (.log)</option>
-                                <option value="zip">Archives (.zip, .tar.gz)</option>
-                                <option value="pdf">Documents (.pdf)</option>
-                              </select>
-                            </div>
-                            <div class="form-group">
-                              <label for="build-inurl">URL Matches (inurl:)</label>
-                              <input type="text" id="build-inurl" placeholder="e.g. admin, wp-content" oninput="updateDorkBuilder()">
-                            </div>
-                            <div class="form-group">
-                              <label for="build-intitle">Title Matches (intitle:)</label>
-                              <input type="text" id="build-intitle" placeholder="e.g. Index of, Login" oninput="updateDorkBuilder()">
-                            </div>
-                            <div class="form-group">
-                              <label for="build-intext">Page Content (intext:)</label>
-                              <input type="text" id="build-intext" placeholder="e.g. DB_PASSWORD, exception" oninput="updateDorkBuilder()">
-                            </div>
-                            <div class="form-group">
-                              <label for="build-exclude">Exclude Terms (negations)</label>
-                              <input type="text" id="build-exclude" placeholder="e.g. -inurl:html, -wp-content" oninput="updateDorkBuilder()">
-                            </div>
-                            <div class="form-group">
-                              <label for="build-custom">Additional Operators / Keywords</label>
-                              <input type="text" id="build-custom" placeholder="e.g. &quot;index of /&quot;" oninput="updateDorkBuilder()">
-                            </div>
-                          </div>
-
-                          <div class="builder-result-panel">
-                            <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-muted);">Assembled Search Query:</div>
-                            <div class="dork-query-container">
-                              <span class="dork-query" id="builder-query-preview">site:example.com</span>
-                              <button class="copy-btn" onclick="copyDorkText('builder-query-preview')" title="Copy to clipboard">
-                                <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 01-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 011.5.124m7.5 10.376A8.965 8.965 0 0012 12.75a8.965 8.965 0 00-3.75 3.375m7.5 0.002H18a2.25 2.25 0 002.25-2.25V5.25A2.25 2.25 0 0018 3H6a2.25 2.25 0 00-2.25 2.25v1.365m14.25 9.635V5.25a.75.75 0 00-.75-.75H6.75a.75.75 0 00-.75.75v10.875c0 .414.336.75.75.75h10.5a.75.75 0 00.75-.75z"/></svg>
-                              </button>
-                            </div>
-                            <div style="display: flex; gap: 12px; margin-top: 10px;">
-                              <button class="btn btn-primary" onclick="launchDorkBuilderQuery()">Launch Search Engine</button>
-                              <button class="btn btn-secondary" onclick="resetDorkBuilder()">Clear Builder</button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      <!-- PAGE: DORK LIBRARY -->
-                      <div id="dork-library-page" class="page">
-                        <header class="page-header">
-                          <div class="page-title">
-                            <h1>Security Dork Templates</h1>
-                            <p>Browse pre-configured queries categorized by exploit/leak types.</p>
-                          </div>
-                          <div style="display: flex; gap: 12px; align-items: center;">
-                            <select id="library-severity-filter" onchange="filterDorkLibrary()" style="padding: 8px; background: var(--bg-primary); border: 1px solid var(--border-glow); border-radius: 8px; color: var(--text-main); height: 40px; margin: 0;">
-                              <option value="All">All Severities</option>
-                              <option value="Critical">Critical</option>
-                              <option value="High">High</option>
-                              <option value="Medium">Medium</option>
-                              <option value="Low">Low</option>
-                            </select>
-                            <input type="text" id="library-search" placeholder="Search templates..." style="width: 200px;" oninput="filterDorkLibrary()">
-                            <button class="btn btn-success" onclick="toggleAddCustomDorkForm(true)" style="width: auto; padding: 10px 16px;">➕ Add Template</button>
-                          </div>
-                        </header>
-
-                        <!-- Add Custom Dork Form -->
-                        <div class="glass" style="padding: 24px; margin-bottom: 28px; display: none;" id="add-custom-dork-form">
-                            <h3 style="font-size: 1.15rem; font-weight: 700; color: var(--accent-primary); margin-bottom: 18px; margin-top: 0;">➕ Add Custom Dork Template</h3>
-                            <div class="builder-grid" style="margin-bottom: 16px;">
-                                <div class="form-group" style="margin-bottom: 0;">
-                                    <label for="custom-dork-title">Title</label>
-                                    <input type="text" id="custom-dork-title" placeholder="e.g. Exposed Config Backup">
-                                </div>
-                                <div class="form-group" style="margin-bottom: 0;">
-                                    <label for="custom-dork-category">Category</label>
-                                    <select id="custom-dork-category">
-                                        <option value="Sensitive Directories">Sensitive Directories</option>
-                                        <option value="Configuration Files">Configuration Files</option>
-                                        <option value="Database Files">Database Files</option>
-                                        <option value="Backup Files">Backup Files</option>
-                                        <option value="Log Files">Log Files</option>
-                                        <option value="Login & Admin Portals">Login & Admin Portals</option>
-                                        <option value="Vulnerable Parameters">Vulnerable Parameters</option>
-                                        <option value="Cloud Storage">Cloud Storage</option>
-                                        <option value="Exposed Documents">Exposed Documents</option>
-                                        <option value="API Keys & Secrets">API Keys & Secrets</option>
-                                        <option value="Camera & IoT">Camera & IoT</option>
-                                        <option value="Source Code & Repositories">Source Code & Repositories</option>
-                                        <option value="Custom Dorks">Custom Dorks</option>
-                                    </select>
-                                </div>
-                                <div class="form-group" style="margin-bottom: 0;">
-                                    <label for="custom-dork-severity">Severity</label>
-                                    <select id="custom-dork-severity">
-                                        <option value="Low">Low</option>
-                                        <option value="Medium" selected>Medium</option>
-                                        <option value="High">High</option>
-                                        <option value="Critical">Critical</option>
-                                    </select>
-                                </div>
-                            </div>
-                            <div class="form-group">
-                                <label for="custom-dork-query">Google Dork Query</label>
-                                <input type="text" id="custom-dork-query" placeholder="e.g. filetype:sql &quot;password&quot;">
-                            </div>
-                            <div class="form-group">
-                                <label for="custom-dork-desc">Description</label>
-                                <textarea id="custom-dork-desc" rows="2" placeholder="Describe the security impact..."></textarea>
-                            </div>
-                            <div style="display: flex; gap: 12px; margin-top: 8px;">
-                                <button type="button" class="btn btn-success" onclick="saveCustomDork()" style="width: auto; padding: 10px 20px;">Save Template</button>
-                                <button type="button" class="btn btn-secondary" onclick="toggleAddCustomDorkForm(false)" style="width: auto; padding: 10px 20px;">Cancel</button>
-                            </div>
-                        </div>
-
-                        <div class="form-group">
-                          <label>Filter Categories</label>
-                          <div class="category-filters" id="library-filters">
-                            <div class="filter-badge active" onclick="filterDorkLibraryCategory('All')">All</div>
-                            <!-- Populated via JS -->
-                          </div>
-                        </div>
-
-                        <div class="dork-list" id="library-container">
-                          <!-- Populated via JS -->
-                        </div>
-                      </div>
-
-                      <!-- PAGE: SETTINGS -->
-                      <div id="dork-settings-page" class="page">
-                        <header class="page-header">
-                          <div class="page-title">
-                            <h1>Configuration Settings</h1>
-                            <p>Provide search keys for automation, or customize scan delays.</p>
-                          </div>
-                        </header>
-
-                        <div class="glass" style="padding: 30px; max-width: 700px;">
-                          <h3 style="margin-bottom: 20px; font-weight: 700; color: var(--accent-primary);">Google Custom Search API</h3>
-                          <div class="form-group">
-                            <label for="settings-api-key">Google Search API Key</label>
-                            <input type="password" id="settings-api-key" placeholder="AIzaSy...">
-                          </div>
-                          <div class="form-group">
-                            <label for="settings-cx">Search Engine ID (CX)</label>
-                            <input type="text" id="settings-cx" placeholder="e.g. a1b2c3d4e5f6g7h8i">
-                          </div>
-
-                          <hr style="border: 0; border-top: 1px solid var(--border-glow); margin: 30px 0;">
-
-                          <h3 style="margin-bottom: 20px; font-weight: 700; color: var(--accent-primary);">Scan Preferences</h3>
-                          <div class="form-group">
-                            <label for="settings-delay">Interval Delay (ms) - For manual launcher popups</label>
-                            <input type="number" id="settings-delay" value="1500" min="500" max="10000" style="width: 150px; padding: 12px; background: var(--bg-primary); border: 1px solid var(--border-glow); border-radius: 8px; color: var(--text-main);">
-                            <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 8px;">
-                              Delay between tab generations to avoid browser blockages.
-                            </p>
-                          </div>
-
-                          <div style="display: flex; gap: 12px; margin-top: 30px;">
-                            <button class="btn btn-success" onclick="saveDorkSettings()">Save Preferences</button>
-                            <button class="btn btn-secondary" onclick="resetDorkSettings()">Restore Defaults</button>
-                          </div>
-
-                          <div style="margin-top: 30px; padding: 16px; background: rgba(59, 130, 246, 0.05); border-left: 4px solid var(--accent-primary); border-radius: 4px;">
-                            <h4 style="font-weight: 600; margin-bottom: 6px;">How does this work?</h4>
-                            <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5;">
-                              If keys are provided, AutoDork query logs query Google directly and display live results in-app. If left blank, the app runs in **Manual Mode** where clicking "Launch Search Engine" or using "Footprint Scan" generates direct URL launcher boxes in the logs for individual testing.
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                    </main>
-                  </div>
-
-                  <!-- Detail Information Side Drawer -->
-                  <div class="drawer" id="detail-drawer">
-                    <div class="drawer-header">
-                      <h2 style="font-size: 1.3rem; font-weight: 800; color: var(--text-main);">Dork Module Details</h2>
-                      <button class="copy-btn" onclick="toggleDorkDrawer(false)" style="padding: 6px;">
-                        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
-                      </button>
-                    </div>
-                    <div style="display: flex; flex-direction: column; gap: 18px; overflow-y: auto; flex-grow: 1;">
-                      <div>
-                        <span class="severity-badge" id="drawer-severity">CRITICAL</span>
-                      </div>
-                      <div>
-                        <h4 style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase;">Dork Title</h4>
-                        <p id="drawer-title" style="font-size: 1.1rem; font-weight: 600; margin-top: 4px;"></p>
-                      </div>
-                      <div>
-                        <h4 style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase;">Category</h4>
-                        <p id="drawer-category" style="margin-top: 4px;"></p>
-                      </div>
-                      <div>
-                        <h4 style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase;">Description</h4>
-                        <p id="drawer-desc" style="color: var(--text-muted); font-size: 0.95rem; margin-top: 4px; line-height: 1.5;"></p>
-                      </div>
-                      <div>
-                        <h4 style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase;">Generated Query</h4>
-                        <div class="dork-query-container" style="margin-top: 6px;">
-                          <span class="dork-query" id="drawer-query"></span>
-                          <button class="copy-btn" onclick="copyDorkText('drawer-query')" title="Copy query">
-                            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 01-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 011.5.124m7.5 10.376A8.965 8.965 0 0012 12.75a8.965 8.965 0 00-3.75 3.375m7.5 0.002H18a2.25 2.25 0 002.25-2.25V5.25A2.25 2.25 0 0018 3H6a2.25 2.25 0 00-2.25 2.25v1.365m14.25 9.635V5.25a.75.75 0 00-.75-.75H6.75a.75.75 0 00-.75.75v10.875c0 .414.336.75.75.75h10.5a.75.75 0 00.75-.75z"/></svg>
-                          </button>
-                        </div>
-                      </div>
-                      <div style="margin-top: 10px;">
-                        <button class="btn btn-primary" id="drawer-launch-btn" style="width: 100%;">Execute Dork Search</button>
-                      </div>
-                    </div>
-                  </div>
             </div>
         </div>
 

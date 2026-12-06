@@ -13,7 +13,7 @@
  *   npx tsx src/cli.ts status
  *
  * Environment (same as the dashboard / checkout.ts):
- *   CHECKOUT_TERM, HEADLESS, BPOINT_*, BRIGHTDATA_*, AI_*
+ *   CHECKOUT_TERM, HEADLESS, BRIGHTDATA_*, AI_*
  *
  * Legacy shell compatibility:
  *   run_checkout.sh -> npx tsx src/checkout.ts  (unchanged)
@@ -222,10 +222,9 @@ function cmdStop(args: any): number {
   if (args.checkout) keys.push('checkout');
   if (args.scan || args.scanner) keys.push('scanner');
   if (args.rego || args['rego-finder']) keys.push('rego_finder');
-  if (args.bpoint) keys.push('bpoint');
   if (args.payadvantage) keys.push('payadvantage');
   if (args.all) {
-    keys.push('checkout', 'scanner', 'rego_finder', 'bpoint', 'payadvantage');
+    keys.push('checkout', 'scanner', 'rego_finder', 'payadvantage');
   }
   if (keys.length === 0) keys.push('checkout'); // default: the WAREGO checker
 
@@ -498,7 +497,7 @@ Checkout options:
   --cards    name|number|mm|yy|cvv lines  (or paste full text)
 
 Environment (same as dashboard / checkout.ts):
-  CHECKOUT_TERM, HEADLESS, BPOINT_*, BRIGHTDATA_*, AI_*
+  CHECKOUT_TERM, HEADLESS, BRIGHTDATA_*, AI_*
 
 Legacy shell scripts are unchanged:
   ./run_checkout.sh         -> npx tsx src/checkout.ts

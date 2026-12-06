@@ -55,25 +55,7 @@ import {
   BIKEFACTS_STATUS_FILE,
   BIKEFACTS_RESULTS_FILE,
 } from './checkout_bikefacts.js';
-import {
-  checkCardWithBoatfacts,
-  boatfactsConfigured,
-  boatfactsApiTimeoutMs,
-  BOATFACTS_TARGET_ID,
-  BOATFACTS_TARGET_NAME,
-  BOATFACTS_STATUS_FILE,
-  BOATFACTS_RESULTS_FILE,
-} from './checkout_boatfacts.js';
 import { enrichTransactionRecord, lookupBin, extractBin } from './bin_lookup.js';
-import {
-  webSearchStatus,
-  getLastWebSearchError,
-  clearLastWebSearchError,
-  summarizeSearchError,
-  type SearchEngine,
-} from './web_search.js';
-import { runDorkScan, defaultConcurrency, normalizeTarget, type DorkScanReport } from './dork_scan.js';
-import { extractKeywords } from './dork_probe.js';
 import { getFingerprintRotation, type FingerprintProfile } from './fingerprint.js';
 export { sessions };
 
@@ -435,7 +417,7 @@ app.get('/app.js', (req, res) => {
   res.sendFile(path.join(rootDir, 'public', 'app.js'));
 });
 
-// Remaining public static assets (CSS, images, dork lib). index.html/app.js handled above.
+// Remaining public static assets (CSS, images). index.html/app.js handled above.
 // Fingerprinted assets use ?v= query; long maxAge is safe for immutable CSS/JS/images.
 app.use(
   express.static(path.join(rootDir, 'public'), {
@@ -462,7 +444,6 @@ app.use('/screenshots', requireAuthStatic, express.static(SCREENSHOTS_DIR));
 app.use('/screenshots/ppsr', requireAuthStatic, express.static(path.join(SCREENSHOTS_DIR, 'ppsr')));
 app.use('/screenshots/hits', requireAuthStatic, express.static(path.join(SCREENSHOTS_DIR, 'hits')));
 app.use('/screenshots/wa_checkout', requireAuthStatic, express.static(WA_CHECKOUT_SCREENSHOTS_DIR));
-app.use('/screenshots/bpoint', requireAuthStatic, express.static(path.join(SCREENSHOTS_DIR, 'bpoint')));
 app.use('/debug-logs', requireAuthStatic, express.static(DEBUG_LOGS_DIR));
 
 // Unauthenticated readiness probe (Docker HEALTHCHECK / orchestrators)
@@ -865,15 +846,6 @@ app.get('/api/results/export-live', (req, res) => {
     }
   }
 
-  // 3. BPoint results — paymentOutcome APPROVED or cardWorked true = live
-  const bpointResults = getCachedJson<any[]>(BPOINT_RESULTS_FILE, []);
-  for (const r of bpointResults) {
-    if ((r.paymentOutcome === 'APPROVED' || r.cardWorked === true) && r.card_number) {
-      const parsed = parseExpiry(r.card_expiry || '');
-      if (parsed) addCard(String(r.card_number).replace(/\s/g, ''), parsed[0], parsed[1], String(r.card_cvv || ''));
-    }
-  }
-
   res.setHeader('Content-Type', 'text/plain');
   res.setHeader('Content-Disposition', 'attachment; filename="live_cards.txt"');
   res.send(lines.join('\n') + (lines.length ? '\n' : ''));
@@ -1200,24 +1172,6 @@ app.delete('/api/cards/vault', (req, res) => {
   res.json({ success: true });
 });
 
-app.post('/api/cards/vault/export-bpoint', (req, res) => {
-  if (!exportConfirmed(req)) {
-    return res.status(403).json({
-      error: 'Export requires explicit confirm=true in body or confirm=1 query',
-    });
-  }
-  const vault = getCachedJson<any[]>(LIVE_CARD_VAULT_FILE, []);
-  try {
-    const bpointQueuePath = path.join(rootDir, 'bpoint', 'cards_queue.txt');
-    const lines = vault.map(c =>
-      `${capCardholderName(c.cardholder_name || 'Unknown')}|${c.card_number}|${c.expiry_month}|${c.expiry_year}|${c.cvv}`
-    );
-    fs.writeFileSync(bpointQueuePath, lines.join('\n') + '\n');
-    res.json({ exported: vault.length });
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
-  }
-});
 
 // Load "Found" plates from PPSR history (results.csv) into the live checkout queue
 app.post('/api/checkout/load-from-history', (req, res) => {
@@ -1479,7 +1433,6 @@ app.get('/api/screenshots', async (req, res) => {
     [path.join(SCREENSHOTS_DIR, 'ppsr'), '/screenshots/ppsr', 'ppsr'],
     [HITS_DIR, '/screenshots/hits', 'hits'],
     [WA_CHECKOUT_SCREENSHOTS_DIR, '/screenshots/wa_checkout', 'wa_checkout'],
-    [path.join(SCREENSHOTS_DIR, 'bpoint'), '/screenshots/bpoint', 'bpoint'],
     [DEBUG_LOGS_DIR, '/debug-logs', 'debug'],
   ];
 
@@ -1828,341 +1781,6 @@ app.get('/api/portbeacon/status', (req, res) => {
   res.json({ is_running, open_ports: {}, ports: [], total_ports: 0, progress: 0, ...saved });
 });
 
-// ─── AutoDork Scan Routes ───────────────────────────────────────────────────
-// The dashboard posts the templates it holds in memory; the server runs them
-// through Bright Data (src/web_search.ts) so the browser needs no CSE keys.
-
-const DORK_LAST_SCAN_FILE = path.join(DATA_DIR, 'dork_last_scan.json');
-/** Rolling list of scan summaries — powers `GET /api/dork/history`. */
-const DORK_HISTORY_FILE = path.join(DATA_DIR, 'dork_scan_history.json');
-const DORK_HISTORY_LIMIT = 25;
-
-function readDorkScanBody(body: any) {
-  const target = String(body?.target ?? '').trim();
-  const dorks = body?.dorks;
-  // Keywords alone are enough: each one becomes its own dork template.
-  const keywords = extractKeywords(body?.keywords);
-  // Target-derived auto dorks are also enough on their own.
-  const auto = body?.auto === true;
-  if (!target) throw new Error('target is required');
-  if ((!Array.isArray(dorks) || dorks.length === 0) && keywords.length === 0 && !auto) {
-    throw new Error('dorks[], a keyword, or auto is required');
-  }
-
-  const engineRaw = String(body?.engine ?? '').trim().toLowerCase();
-  const engine: SearchEngine | undefined =
-    engineRaw === 'google' || engineRaw === 'bing' || engineRaw === 'ddg' ? engineRaw : undefined;
-  const orderRaw = String(body?.order ?? '').trim().toLowerCase();
-  const numberOrUndefined = (value: unknown) => {
-    const n = Number(value);
-    return Number.isFinite(n) ? n : undefined;
-  };
-
-  return {
-    target,
-    dorks,
-    keywords,
-    // Fetching result pages is the default: a snippet can hide a leak.
-    probe: body?.probe !== false,
-    probeLimit: numberOrUndefined(body?.probeLimit),
-    // Target-derived `site:*.<host>` sweep templates — opt-in (extra queries).
-    auto,
-    autoLimit: numberOrUndefined(body?.autoLimit),
-    // One retry per failed template is the default; a flaky proxy costs a call.
-    retries: numberOrUndefined(body?.retries),
-    retryDelayMs: numberOrUndefined(body?.retryDelayMs),
-    order: orderRaw === 'library' ? ('library' as const) : orderRaw === 'severity' ? ('severity' as const) : undefined,
-    engine,
-    concurrency: numberOrUndefined(body?.concurrency),
-    delayMs: numberOrUndefined(body?.delayMs),
-    num: numberOrUndefined(body?.num),
-  };
-}
-
-function persistDorkReport(report: DorkScanReport): void {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(DORK_LAST_SCAN_FILE, JSON.stringify(report, null, 2));
-  } catch (error: any) {
-    console.warn('[DORK] failed to persist scan report:', error?.message || error);
-  }
-}
-
-function readDorkReport(): DorkScanReport | null {
-  try {
-    if (!fs.existsSync(DORK_LAST_SCAN_FILE)) return null;
-    return JSON.parse(fs.readFileSync(DORK_LAST_SCAN_FILE, 'utf-8')) as DorkScanReport;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The previous report for *this* target, if the last persisted scan was for the
- * same domain. Comparing a `example.com` run against an `acme.io` one would
- * report every finding as new, so the target must match.
- */
-function previousDorkReport(target: string): DorkScanReport | null {
-  const last = readDorkReport();
-  if (!last) return null;
-  return normalizeTarget(last.target) === normalizeTarget(target) ? last : null;
-}
-
-interface DorkHistoryEntry {
-  target: string;
-  finishedAt: string;
-  elapsedMs: number;
-  riskScore: number;
-  vulnerable: number;
-  findings: number;
-  uniqueFindings: number;
-  uniqueHosts: number;
-  newFindings: number;
-  resolvedFindings: number;
-  autoDorks: number;
-  retried: number;
-}
-
-function readDorkHistory(): DorkHistoryEntry[] {
-  try {
-    if (!fs.existsSync(DORK_HISTORY_FILE)) return [];
-    const parsed = JSON.parse(fs.readFileSync(DORK_HISTORY_FILE, 'utf-8'));
-    return Array.isArray(parsed) ? (parsed as DorkHistoryEntry[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-/** Keep the last N scan summaries so trends survive a restart. */
-function appendDorkHistory(report: DorkScanReport): void {
-  try {
-    const entry: DorkHistoryEntry = {
-      target: report.target,
-      finishedAt: report.finishedAt,
-      elapsedMs: report.elapsedMs,
-      riskScore: report.totals?.riskScore ?? 0,
-      vulnerable: report.totals?.vulnerable ?? 0,
-      findings: report.totals?.findings ?? 0,
-      uniqueFindings: report.totals?.uniqueFindings ?? 0,
-      uniqueHosts: report.totals?.uniqueHosts ?? 0,
-      newFindings: report.delta?.newFindings?.length ?? 0,
-      resolvedFindings: report.delta?.resolvedFindings?.length ?? 0,
-      autoDorks: report.totals?.autoDorks ?? 0,
-      retried: report.totals?.retried ?? 0,
-    };
-    const history = [...readDorkHistory(), entry].slice(-DORK_HISTORY_LIMIT);
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(DORK_HISTORY_FILE, JSON.stringify(history, null, 2));
-  } catch (error: any) {
-    console.warn('[DORK] failed to persist scan history:', error?.message || error);
-  }
-}
-
-app.get('/api/dork/status', (_req, res) => {
-  const search = webSearchStatus();
-  const last = readDorkReport();
-  res.json({
-    success: true,
-    search,
-    // Why the last search failed, one line (e.g. a suspended Bright Data
-    // account) — lets the UI warn *before* a scan spends 8 browser connects.
-    // Falls back to the persisted report so a restart still shows the cause.
-    lastError: summarizeSearchError(getLastWebSearchError()) || last?.search?.error || null,
-    concurrency: defaultConcurrency(search.backend),
-    // Existing fields kept as-is; the delta counts are additive so older
-    // clients keep working while the UI can show "3 new / 1 resolved".
-    lastScan: last
-      ? {
-          target: last.target,
-          finishedAt: last.finishedAt,
-          totals: last.totals,
-          severity: last.severity,
-          newFindings: last.delta?.newFindings?.length ?? 0,
-          resolvedFindings: last.delta?.resolvedFindings?.length ?? 0,
-          riskDelta: last.delta?.riskDelta ?? null,
-        }
-      : null,
-  });
-});
-
-// Scan history: one summary row per completed scan, oldest first.
-app.get('/api/dork/history', (_req, res) => {
-  const history = readDorkHistory();
-  res.json({ success: true, count: history.length, history });
-});
-
-// ─── AutoDork search credentials (live Bright Data config) ────────────────────
-// Persisted to data/dork_credentials.json and applied to process.env at startup
-// and on save, so a suspended account (403 customer_suspended) can be swapped
-// from the AutoDork UI without a server restart.
-const DORK_CREDENTIALS_FILE = path.join(DATA_DIR, 'dork_credentials.json');
-const DORK_CREDENTIAL_FIELDS = [
-  { key: 'apiKey', env: 'BRIGHTDATA_API_KEY', label: 'API key', secret: true },
-  { key: 'serpZone', env: 'BRIGHTDATA_SERP_ZONE', label: 'SERP zone', secret: false },
-  { key: 'customer', env: 'BRIGHTDATA_CUSTOMER', label: 'Browser customer', secret: false },
-  { key: 'zone', env: 'BRIGHTDATA_ZONE', label: 'Browser zone', secret: false },
-  { key: 'zonePass', env: 'BRIGHTDATA_ZONE_PASS', label: 'Zone password', secret: true },
-] as const;
-
-function maskSecret(value: string): string {
-  if (!value) return '';
-  return value.length <= 4 ? '••••' : `••••${value.slice(-4)}`;
-}
-
-function loadDorkCredentials(): void {
-  try {
-    if (!fs.existsSync(DORK_CREDENTIALS_FILE)) return;
-    const saved = JSON.parse(fs.readFileSync(DORK_CREDENTIALS_FILE, 'utf-8'));
-    for (const field of DORK_CREDENTIAL_FIELDS) {
-      const v = saved?.[field.key];
-      if (typeof v === 'string' && v.trim()) process.env[field.env] = v.trim();
-    }
-  } catch (e: any) {
-    console.warn('[DORK] failed to load credentials:', e?.message || e);
-  }
-}
-loadDorkCredentials();
-
-/** GET — current credentials, secrets masked (never the full key to the browser). */
-app.get('/api/dork/credentials', (_req, res) => {
-  const credentials: Record<string, string> = {};
-  for (const field of DORK_CREDENTIAL_FIELDS) {
-    const v = (process.env[field.env] || '').trim();
-    credentials[field.key] = v ? (field.secret ? maskSecret(v) : v) : '';
-  }
-  const status = webSearchStatus();
-  const summary =
-    status.backend === 'serp'
-      ? `SERP — zone ${credentials.serpZone || '—'} · key ${credentials.apiKey || '—'}`
-      : status.backend === 'browser'
-        ? `Scraping Browser — customer ${credentials.customer || '—'} · zone ${credentials.zone || '—'} · pass ${credentials.zonePass || '—'}`
-        : 'direct DuckDuckGo fallback (no Bright Data credentials)';
-  res.json({
-    success: true,
-    credentials,
-    backend: status.backend,
-    engine: status.engine,
-    enabled: status.enabled,
-    summary,
-  });
-});
-
-/** POST — update credentials live. Blank/missing fields keep their current value. */
-app.post('/api/dork/credentials', (req, res) => {
-  const body = req.body || {};
-  const applied: string[] = [];
-
-  let saved: Record<string, string> = {};
-  try {
-    saved = fs.existsSync(DORK_CREDENTIALS_FILE)
-      ? JSON.parse(fs.readFileSync(DORK_CREDENTIALS_FILE, 'utf-8'))
-      : {};
-  } catch { saved = {}; }
-
-  for (const field of DORK_CREDENTIAL_FIELDS) {
-    const v = body[field.key];
-    if (typeof v === 'string' && v.trim()) {
-      process.env[field.env] = v.trim();
-      saved[field.key] = v.trim();
-      applied.push(field.label);
-    }
-  }
-  if (applied.length === 0) {
-    return res.status(400).json({ success: false, error: 'No credential fields provided.' });
-  }
-
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(DORK_CREDENTIALS_FILE, JSON.stringify(saved, null, 2));
-  } catch (e: any) {
-    return res.status(500).json({ success: false, error: `Failed to persist credentials: ${e.message}` });
-  }
-
-  // Drop any stale auth failure (e.g. the old suspended account) so the hint
-  // immediately reflects the new credentials instead of the old 403.
-  clearLastWebSearchError();
-  res.json({ success: true, applied, search: webSearchStatus() });
-});
-
-app.post('/api/dork/scan', async (req, res) => {
-  try {
-    const options = readDorkScanBody(req.body);
-    // Same target as the last persisted scan → carry it in as the baseline.
-    const report = await runDorkScan({ ...options, previous: previousDorkReport(options.target) });
-    persistDorkReport(report);
-    appendDorkHistory(report);
-    res.json({ success: true, ...report });
-  } catch (error: any) {
-    res.status(400).json({ success: false, error: error?.message || 'scan failed' });
-  }
-});
-
-// NDJSON progress stream: one JSON object per line, flushed as each dork lands.
-app.post('/api/dork/scan/stream', async (req, res) => {
-  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-Accel-Buffering', 'no');
-  // `identity` makes the global compression() middleware skip this response;
-  // otherwise gzip buffers the NDJSON lines and the progress feed arrives at once.
-  res.setHeader('Content-Encoding', 'identity');
-
-  const controller = new AbortController();
-  let finished = false;
-  const write = (event: Record<string, unknown>) => {
-    if (finished || res.writableEnded) return;
-    res.write(`${JSON.stringify(event)}\n`);
-    const flush = (res as any).flush;
-    if (typeof flush === 'function') flush.call(res);
-  };
-
-  res.on('close', () => {
-    if (!finished) controller.abort();
-  });
-
-  try {
-    const options = readDorkScanBody(req.body);
-    // Baseline for the delta must be resolved *before* the new report is
-    // persisted, otherwise the scan would diff against itself.
-    const previous = previousDorkReport(options.target);
-
-    const report = await runDorkScan({
-      ...options,
-      previous,
-      signal: controller.signal,
-      // `onStart` fires after keyword expansion, so `total` counts the
-      // generated keyword and auto-discovery templates too.
-      onStart: (meta) =>
-        write({
-          type: 'start',
-          target: meta.target,
-          total: meta.total,
-          concurrency: meta.concurrency,
-          keywords: meta.keywords,
-          probe: meta.probe,
-          auto: meta.auto,
-          retries: meta.retries,
-          comparedTo: previous?.finishedAt ?? null,
-          search: webSearchStatus(),
-        }),
-      onProgress: (result, completed, total) =>
-        write({ type: 'dork', result, completed, total }),
-    });
-
-    persistDorkReport(report);
-    appendDorkHistory(report);
-    write({ type: 'done', report });
-  } catch (error: any) {
-    write({ type: 'error', error: error?.message || 'scan failed' });
-  } finally {
-    finished = true;
-    res.end();
-  }
-});
-
-app.get('/api/dork/last-scan', (_req, res) => {
-  res.json({ success: true, report: readDorkReport() });
-});
-
 // ─── System Logs ─────────────────────────────────────────────────────────────
 
 const DASHBOARD_LOG_FILE = path.join(rootDir, 'logs', 'dashboard.log');
@@ -2240,14 +1858,21 @@ app.get('/api/rego/csv-preview', (req, res) => {
   }
 });
 
-// ─── BPoint Checkout Routes ──────────────────────────────────────────────────
+// ─── Pay Advantage (alternate card-check checkout — pure API, no browser) ─────
 
-const BPOINT_STATUS_FILE = path.join(DATA_DIR, 'bpoint_status.json');
-const BPOINT_RESULTS_FILE = path.join(RESULTS_DIR, 'bpoint', 'bpoint_results.json');
-const BPOINT_CARDS_QUEUE_FILE = path.join(rootDir, 'bpoint', 'cards_queue.txt');
+const PAYADVANTAGE_STATUS_FILE = path.join(DATA_DIR, 'payadvantage_status.json');
+const PAYADVANTAGE_RESULTS_FILE = path.join(RESULTS_DIR, 'payadvantage', 'payadvantage_results.json');
 
-function writeBpointCardsQueue(cards: any[]) {
-  const lines = ['# BPoint Cards Queue', '# Format: name|number|mm|yy|cvv'];
+/**
+ * Shared cards queue writer — bpoint/cards_queue.txt.
+ * Read by the PAYADV (src/payadvantage_checkout.ts) and BikeFacts
+ * (src/checkout_bikefacts.ts) batch workers via their *_CARDS_QUEUE env vars
+ * (defaulting to this path).
+ */
+const SHARED_CARDS_QUEUE_FILE = path.join(rootDir, 'bpoint', 'cards_queue.txt');
+
+function writeSharedCardsQueue(cards: any[]) {
+  const lines = ['# Shared Cards Queue', '# Format: name|number|mm|yy|cvv'];
   for (const item of cards) {
     // Each entry may be a card object, a single line, or free text holding multiple cards.
     let extracted: any[] = [];
@@ -2280,127 +1905,10 @@ function writeBpointCardsQueue(cards: any[]) {
       lines.push(`${holder}|${number}|${mm}|${yy}|${cvv}`);
     }
   }
-  const dir = path.dirname(BPOINT_CARDS_QUEUE_FILE);
+  const dir = path.dirname(SHARED_CARDS_QUEUE_FILE);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(BPOINT_CARDS_QUEUE_FILE, lines.join('\n') + '\n');
+  fs.writeFileSync(SHARED_CARDS_QUEUE_FILE, lines.join('\n') + '\n');
 }
-
-app.post('/api/bpoint/load-cards', (req, res) => {
-  const { cards } = req.body;
-  if (!Array.isArray(cards) || cards.length === 0) {
-    return res.status(400).json({ error: 'Cards array required' });
-  }
-  try {
-    writeBpointCardsQueue(cards);
-    res.json({ success: true, count: cards.length });
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// AI Assist configuration
-const AI_CONFIG_FILE = path.join(DATA_DIR, 'bpoint_ai_config.json');
-
-app.get('/api/bpoint/ai-config', (req, res) => {
-  let config = { enabled: true, apiKey: '', baseUrl: '', model: '' };
-  if (fs.existsSync(AI_CONFIG_FILE)) {
-    try { config = { ...config, ...JSON.parse(fs.readFileSync(AI_CONFIG_FILE, 'utf-8')) }; } catch {}
-  }
-  // Don't expose the full API key, just whether it's set
-  res.json({ ...config, apiKeySet: !!config.apiKey });
-});
-
-app.post('/api/bpoint/ai-config', (req, res) => {
-  const { enabled, apiKey, baseUrl, model } = req.body || {};
-  const config: any = {};
-  if (typeof enabled === 'boolean') config.enabled = enabled;
-  if (typeof apiKey === 'string') config.apiKey = apiKey;
-  if (typeof baseUrl === 'string') config.baseUrl = baseUrl;
-  if (typeof model === 'string') config.model = model;
-  try {
-    const existing = fs.existsSync(AI_CONFIG_FILE) ? JSON.parse(fs.readFileSync(AI_CONFIG_FILE, 'utf-8')) : {};
-    const merged = { ...existing, ...config };
-    fs.writeFileSync(AI_CONFIG_FILE, JSON.stringify(merged, null, 2));
-    res.json({ success: true });
-  } catch (e: any) {
-    res.status(500).json({ success: false, error: e.message });
-  }
-});
-
-app.post('/api/bpoint/start', (req, res) => {
-  if (processes.has('bpoint')) {
-    return res.status(409).json({ success: false, error: 'BPoint is already running' });
-  }
-  const { cards } = req.body || {};
-  if (cards && Array.isArray(cards) && cards.length > 0) {
-    writeBpointCardsQueue(cards);
-  }
-  // Read AI config and set env vars for the child process
-  let aiEnabled = true;
-  if (fs.existsSync(AI_CONFIG_FILE)) {
-    try {
-      const aiCfg = JSON.parse(fs.readFileSync(AI_CONFIG_FILE, 'utf-8'));
-      aiEnabled = aiCfg.enabled !== false;
-      if (aiCfg.apiKey) process.env.AI_API_KEY = aiCfg.apiKey;
-      if (aiCfg.baseUrl) process.env.AI_BASE_URL = aiCfg.baseUrl;
-      if (aiCfg.model) process.env.AI_MODEL = aiCfg.model;
-    } catch {}
-  }
-  process.env.AI_ENABLED = aiEnabled ? 'true' : 'false';
-  const result = startScript('bpoint', TSX, ['src/bpoint_checkout.ts']);
-  res.json(result);
-});
-
-app.post('/api/bpoint/stop', (req, res) => {
-  res.json(stopScript('bpoint'));
-});
-
-/**
- * Merge the on-disk run snapshot with the *live* process state.
- *
- * The snapshot is written by `src/bpoint_checkout.ts`, which can only mark
- * `is_running: false` when it reaches its final block — a crash, a `process.exit`
- * (e.g. "no card configured") or a server restart leaves a stale `true` behind
- * forever, which used to freeze the dashboard on "Running" with Start disabled.
- * The spawned-process table is therefore the single source of truth; the file
- * only contributes the last known totals, results and log tail.
- */
-export function shapeBpointStatus(
-  saved: Record<string, any> | null | undefined,
-  isRunning: boolean
-): Record<string, any> {
-  const snapshot = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
-  return {
-    ...snapshot,
-    is_running: isRunning,
-    completed: Number(snapshot.completed ?? 0) || 0,
-    total: Number(snapshot.total ?? 0) || 0,
-    // A page can only be "current" while the run is live; a dead run leaves a
-    // stale in-flight config behind, which would pin the Current pill forever.
-    current: isRunning ? (snapshot.current ?? null) : null,
-    results: Array.isArray(snapshot.results) ? snapshot.results : [],
-    logs: Array.isArray(snapshot.logs) ? snapshot.logs : [],
-  };
-}
-
-app.get('/api/bpoint/status', (req, res) => {
-  const saved = getCachedJson<Record<string, any>>(BPOINT_STATUS_FILE, {});
-  res.json(shapeBpointStatus(saved, processes.has('bpoint')));
-});
-
-app.get('/api/bpoint/results', (req, res) => {
-  // Limit tail to last 200 results; Database BPoint Logs show full PAN (CVV stripped).
-  res.json(
-    getJsonTail(BPOINT_RESULTS_FILE, 200)
-      .map((r) => redactCardForClient(r, { keepPan: true }))
-      .map((r) => enrichTransactionRecord(r))
-  );
-});
-
-// ─── Pay Advantage (alternate card-check checkout — pure API, no browser) ─────
-
-const PAYADVANTAGE_STATUS_FILE = path.join(DATA_DIR, 'payadvantage_status.json');
-const PAYADVANTAGE_RESULTS_FILE = path.join(RESULTS_DIR, 'payadvantage', 'payadvantage_results.json');
 
 app.get('/api/health/payadvantage', (_req, res) => {
   res.json({
@@ -2424,10 +1932,10 @@ app.post('/api/payadvantage/start', (req, res) => {
       error: 'Pay Advantage credentials missing. Set PAYADVANTAGE_USERNAME and PAYADVANTAGE_PASSWORD.',
     });
   }
-  // Shared cards queue (bpoint/cards_queue.txt) — same as the BPoint module.
+  // Shared cards queue (bpoint/cards_queue.txt) — read by the PAYADV worker.
   const { cards } = req.body || {};
   if (cards && Array.isArray(cards) && cards.length > 0) {
-    writeBpointCardsQueue(cards);
+    writeSharedCardsQueue(cards);
   }
   const result = startScript('payadvantage', TSX, ['src/payadvantage_checkout.ts']);
   res.json(result);
@@ -2586,7 +2094,7 @@ app.post('/api/direct-checkout/test-card', async (req, res) => {
   }
 });
 
-// ─── Full Payment Flow (scan → checkout → bridge → bpoint → ppsr) ────────────
+// ─── Full Payment Flow (scan → checkout → bridge → ppsr) ────────────────────
 
 const paymentFlow = createPaymentFlowController({
   rootDir,
@@ -2787,11 +2295,6 @@ app.get('/api/mobile/summary', (req, res) => {
     if (st === 'SUCCESS') checkoutSuccess++;
   }
 
-  const isBpointRunning = processes.has('bpoint');
-  const bpointCards = fs.existsSync(BPOINT_CARDS_QUEUE_FILE)
-    ? fs.readFileSync(BPOINT_CARDS_QUEUE_FILE, 'utf-8').split('\n').filter(Boolean)
-    : [];
-
   const isPpsrRunning = processes.has('ppsr');
   const ppsrResults = getCachedJson<any[]>(PPSR_RESULTS_JSON, []);
 
@@ -2836,10 +2339,6 @@ app.get('/api/mobile/summary', (req, res) => {
       activePlate: null,
       pendingAuthorize: false,
       authorizedCount: checkoutSuccess,
-    },
-    bpoint: {
-      status: isBpointRunning ? 'running' : 'idle',
-      queueLength: bpointCards.length,
     },
     ppsr: {
       status: isPpsrRunning ? 'running' : 'ready',
@@ -2908,27 +2407,7 @@ app.get('/api/mobile/pay/status', (req, res) => {
   }
 
   let recentOutcomes: any[] = [];
-  if (mode === 'bpoint') {
-    const bpointResults = getCachedJson<any[]>(BPOINT_RESULTS_FILE, []);
-    recentOutcomes = bpointResults.slice(-20).reverse().map((r, idx) => {
-      const pan = r.card_number ? String(r.card_number).replace(/\s/g, '') : '';
-      const last4 = r.card_last4 || (pan ? pan.slice(-4) : '----');
-      const bin = r.bin || (pan.length >= 6 ? pan.slice(0, 6) : undefined);
-      const isLive = r.paymentOutcome === 'APPROVED' || r.cardWorked === true;
-      return {
-        id: String(r.id || idx),
-        card_last4: last4,
-        bin,
-        bin_info: r.bin_info?.brand ? `${r.bin_info.brand} ${r.bin_info.type || ''}` : undefined,
-        brand: pan.startsWith('4') ? 'VISA' : (pan.startsWith('5') ? 'MC' : undefined),
-        target: r.target || 'BPoint Gateway',
-        outcome: isLive ? 'APPROVED' : (r.paymentOutcome || 'DECLINED'),
-        timestamp: r.transaction_date_formatted || (r.transaction_date ? new Date(r.transaction_date).toLocaleTimeString() : '—'),
-        transaction_date: r.transaction_date_formatted || r.transaction_date,
-        details: r.error || (r.cardDetails || []).join(', ') || undefined
-      };
-    });
-  } else {
+  {
     const checkoutResults = getCachedJson<any[]>(WA_CHECKOUT_RESULTS_JSON, []);
     recentOutcomes = checkoutResults.slice(-20).reverse().map((r, idx) => {
       const pan = r.card_number ? String(r.card_number).replace(/\s/g, '') : '';
@@ -2960,7 +2439,7 @@ app.get('/api/mobile/pay/status', (req, res) => {
 });
 
 app.post('/api/mobile/pay/stop', (req, res) => {
-  const stopped = stopScript('checkout') || stopScript('bpoint');
+  const stopped = stopScript('checkout');
   res.json({ success: stopped });
 });
 
@@ -3059,30 +2538,6 @@ app.get('/api/mobile/logs', (req, res) => {
           bin_info: r.bin_info,
           details: r.outcome_reason,
           screenshot: r.screenshot ? `/screenshots/wa_checkout/${r.screenshot}` : null
-        }
-      });
-    }
-  }
-
-  // 4. BPoint logs
-  if (source === 'bpoint' || source === 'all') {
-    const bpointResults = getCachedJson<any[]>(BPOINT_RESULTS_FILE, []);
-    for (const r of bpointResults.slice(-limit)) {
-      const pan = r.card_number ? String(r.card_number).replace(/\s/g, '') : '';
-      const last4 = r.card_last4 || (pan ? pan.slice(-4) : '----');
-      const timeStr = r.transaction_date_formatted || formatTime(r.transaction_date || r.timestamp);
-      const isApproved = r.paymentOutcome === 'APPROVED' || r.cardWorked === true;
-      entries.push({
-        id: `bpoint-${r.id || Math.random()}`,
-        source: 'bpoint',
-        timestamp: timeStr,
-        level: isApproved ? 'success' : 'error',
-        message: `${r.target || 'BPoint'}: ${r.paymentOutcome || 'DECLINED'} • Card •••• ${last4}`,
-        metadata: {
-          outcome: r.paymentOutcome,
-          transaction_date: timeStr,
-          last4,
-          details: r.error
         }
       });
     }
@@ -3189,18 +2644,9 @@ if (isMain) {
 // =============================================================================
 const BIKEFACTS_CHECKOUT_LOG_FILE = path.join(DATA_DIR, 'bikefacts_checkout_log.txt');
 
-// =============================================================================
-// BoatFacts Checkout — /api/boatfacts/* routes (mirrors bikefacts module)
-// =============================================================================
-const BOATFACTS_CHECKOUT_LOG_FILE = path.join(DATA_DIR, 'boatfacts_checkout_log.txt');
-
 
 function bikefactsStatusFileExists() {
   return fs.existsSync(BIKEFACTS_STATUS_FILE);
-}
-
-function boatfactsStatusFileExists() {
-  return fs.existsSync(BOATFACTS_STATUS_FILE);
 }
 
 export function shapeBikefactsStatus(
@@ -3251,7 +2697,7 @@ app.post('/api/bikefacts/start', (req, res) => {
   }
   const { cards } = req.body || {};
   if (cards && Array.isArray(cards) && cards.length > 0) {
-    writeBpointCardsQueue(cards);
+    writeSharedCardsQueue(cards);
   }
   const result = startScript('bikefacts', TSX, ['src/checkout_bikefacts.ts']);
   res.json(result);
@@ -3280,53 +2726,6 @@ app.get('/api/health/bikefacts', (_req, res) => {
     status: bikefactsStatusFileExists() ? 'queued' : 'offline',
     base_url: process.env.BIKEFACTS_BASE_URL,
     version: 'bikefacts-v1',
-  });
-});
-
-// =============================================================================
-// BoatFacts batch worker & status routes — /api/boatfacts/*
-// =============================================================================
-app.post('/api/boatfacts/start', (req, res) => {
-  if (processes.has('boatfacts')) {
-    return res.status(409).json({ success: false, error: 'BoatFacts check is already running' });
-  }
-  if (!boatfactsConfigured()) {
-    return res.status(400).json({
-      success: false,
-      error: 'BoatFacts base URL or HIN missing. Set BOATFACTS_BASE_URL and BOATFACTS_HIN.',
-    });
-  }
-  const { cards } = req.body || {};
-  if (cards && Array.isArray(cards) && cards.length > 0) {
-    writeBpointCardsQueue(cards);
-  }
-  const result = startScript('boatfacts', TSX, ['src/checkout_boatfacts.ts']);
-  res.json(result);
-});
-
-app.post('/api/boatfacts/stop', (req, res) => {
-  res.json(stopScript('boatfacts'));
-});
-
-app.get('/api/boatfacts/status', (req, res) => {
-  const saved = getCachedJson<Record<string, any>>(BOATFACTS_STATUS_FILE, {});
-  res.json(shapeBoatfactsStatus(saved, processes.has('boatfacts')));
-});
-
-app.get('/api/boatfacts/results', (req, res) => {
-  res.json(
-    getJsonTail(BOATFACTS_RESULTS_FILE, 200)
-      .map((r) => redactCardForClient(r, { keepPan: true }))
-      .map((r) => enrichTransactionRecord(r))
-  );
-});
-
-app.get('/api/health/boatfacts', (_req, res) => {
-  res.json({
-    online: false,
-    status: boatfactsStatusFileExists() ? 'queued' : 'offline',
-    base_url: process.env.BOATFACTS_BASE_URL,
-    version: 'boatfacts-v1',
   });
 });
 
@@ -3379,59 +2778,6 @@ app.post('/api/bikefacts/check-card', async (req, res) => {
   }
 });
 
-// =============================================================================
-// BoatFacts single-card API lane — /api/boatfacts/check-card
-// (mirrors /api/bikefacts/check-card; uses boatfactsApiTimeoutMs so the API
-//  lane's timeout is always the browser timeout + 30s headroom)
-// =============================================================================
-app.post('/api/boatfacts/check-card', async (req, res) => {
-  const { card } = req.body || {};
-  if (!card) {
-    return res.status(400).json({ success: false, error: 'card required' });
-  }
-  if (!boatfactsConfigured()) {
-    return res.status(400).json({
-      success: false,
-      error: 'BoatFacts base URL or HIN missing. Set BOATFACTS_BASE_URL and BOATFACTS_HIN.',
-    });
-  }
-
-  try {
-    const timeoutMs = boatfactsApiTimeoutMs();
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error(`BoatFacts check timeout (${Math.round(timeoutMs / 1000)}s)`)), timeoutMs)
-    );
-    const checkPromise = checkCardWithBoatfacts(card);
-    const result = await Promise.race([checkPromise, timeoutPromise]) as any;
-    res.json(result);
-
-    try {
-      fs.mkdirSync(path.dirname(BOATFACTS_RESULTS_FILE), { recursive: true });
-      const existing = fs.existsSync(BOATFACTS_RESULTS_FILE)
-        ? JSON.parse(fs.readFileSync(BOATFACTS_RESULTS_FILE, 'utf-8'))
-        : [];
-      if (Array.isArray(existing)) {
-        existing.push(result);
-        fs.writeFileSync(BOATFACTS_RESULTS_FILE, JSON.stringify(existing, null, 2));
-      }
-    } catch { /* logging must never break the check */ }
-  } catch (err: any) {
-    res.status(500).json({
-      success: false,
-      outcome: 'ERROR',
-      target: BOATFACTS_TARGET_ID,
-      target_name: BOATFACTS_TARGET_NAME,
-      card_number: '',
-      card_last4: '',
-      card_number_masked: '',
-      details: err?.message || 'BoatFacts check error',
-      timestamp: new Date().toISOString(),
-      transaction_date: new Date().toISOString(),
-      duration: '0.0s',
-      error: err?.message,
-    });
-  }
-});
 
 // --- Load cards into the shared BPoint cards queue (also used by BikeFacts) ---
 app.post('/api/bikefacts/load-cards', (req, res) => {
@@ -3445,25 +2791,10 @@ app.post('/api/bikefacts/load-cards', (req, res) => {
       error: 'BikeFacts base URL missing. Set BIKEFACTS_BASE_URL.',
     });
   }
-  writeBpointCardsQueue(cards);
+  writeSharedCardsQueue(cards);
   res.json({ success: true, count: cards.length, message: `${cards.length} BikeFacts cards queued` });
 });
 
-// --- Load cards into the shared BPoint cards queue (also used by BoatFacts) ---
-app.post('/api/boatfacts/load-cards', (req, res) => {
-  const { cards } = req.body || {};
-  if (!cards || !Array.isArray(cards) || cards.length === 0) {
-    return res.status(400).json({ success: false, error: 'cards array required' });
-  }
-  if (!boatfactsConfigured()) {
-    return res.status(400).json({
-      success: false,
-      error: 'BoatFacts base URL or HIN missing. Set BOATFACTS_BASE_URL and BOATFACTS_HIN.',
-    });
-  }
-  writeBpointCardsQueue(cards);
-  res.json({ success: true, count: cards.length, message: `${cards.length} BoatFacts cards queued` });
-});
 
 // --- BIN Check: resolve BINs (first 6-8 digits) against the known-BIN database ---
 // PCI DSS: only the BIN prefix is resolved; full PANs are echoed back as opaque
@@ -3542,10 +2873,3 @@ app.get('/api/payadvantage/latest', (req, res) => res.json({ ok: true }));
 app.get('/api/payadvantage/latest_q', (req, res) => res.json({ ok: true }));
 
 // =============================================================================
-// Tail stubs for BoatFacts (mirror the reserved bikefacts DOGS tail endpoints)
-// =============================================================================
-app.get('/api/boatfacts/result', (req, res) => res.json({ ok: true }));
-app.get('/api/boatfacts/results_q', (req, res) => res.json({ ok: true }));
-app.get('/api/boatfacts/result_q', (req, res) => res.json({ ok: true }));
-app.get('/api/boatfacts/latest', (req, res) => res.json({ ok: true }));
-app.get('/api/boatfacts/latest_q', (req, res) => res.json({ ok: true }));
