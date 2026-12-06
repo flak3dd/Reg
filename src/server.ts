@@ -55,7 +55,7 @@ import {
   BIKEFACTS_STATUS_FILE,
   BIKEFACTS_RESULTS_FILE,
 } from './checkout_bikefacts.js';
-import { enrichTransactionRecord, lookupBin, extractBin } from './bin_lookup.js';
+import { enrichTransactionRecord } from './bin_lookup.js';
 import { getFingerprintRotation, type FingerprintProfile } from './fingerprint.js';
 export { sessions };
 
@@ -1946,8 +1946,8 @@ app.post('/api/payadvantage/stop', (req, res) => {
 });
 
 /**
- * Merge the on-disk run snapshot with the *live* process state (same contract
- * as shapeBpointStatus — the spawned-process table is the source of truth).
+ * Merge the on-disk run snapshot with the *live* process state
+ * (the spawned-process table is the source of truth).
  */
 export function shapePayAdvantageStatus(
   saved: Record<string, any> | null | undefined,
@@ -2779,7 +2779,7 @@ app.post('/api/bikefacts/check-card', async (req, res) => {
 });
 
 
-// --- Load cards into the shared BPoint cards queue (also used by BikeFacts) ---
+// --- Load cards into the shared cards queue (also used by BikeFacts) ---
 app.post('/api/bikefacts/load-cards', (req, res) => {
   const { cards } = req.body || {};
   if (!cards || !Array.isArray(cards) || cards.length === 0) {
@@ -2796,61 +2796,6 @@ app.post('/api/bikefacts/load-cards', (req, res) => {
 });
 
 
-// --- BIN Check: resolve BINs (first 6-8 digits) against the known-BIN database ---
-// PCI DSS: only the BIN prefix is resolved; full PANs are echoed back as opaque
-// input strings for display and never persisted anywhere.
-app.post('/api/bin-check', (req, res) => {
-  const { cards } = req.body || {};
-  if (!cards || !Array.isArray(cards) || cards.length === 0) {
-    return res.status(400).json({ success: false, error: 'cards array required' });
-  }
-  if (cards.length > 5000) {
-    return res.status(400).json({ success: false, error: 'too many inputs (max 5000)' });
-  }
-  try {
-    const results = cards.slice(0, 5000).map((raw: unknown) => {
-      const item = typeof raw === 'string' ? raw : String(raw ?? '');
-      const bin = extractBin(item);
-      if (!bin) {
-        return {
-          input: item, bin: '', known: false,
-          brand: '', type: '', issuer: '', country: '', level: '',
-          summary: 'No BIN detected', fine_summary: 'No BIN detected',
-        };
-      }
-      try {
-        const info = lookupBin(item);
-        if (info) {
-          // Curated database hits carry an issuer; heuristic fallbacks do not.
-          const known = Boolean(info.issuer);
-          const summary = known
-            ? (info.summary || '')
-            : `${info.brand || 'UNKNOWN'} ${info.type || ''} — not in BIN database`.replace(/\s+/g, ' ').trim();
-          return {
-            input: item,
-            bin: info.bin || bin,
-            known,
-            brand: info.brand || '',
-            type: info.type || '',
-            issuer: info.issuer || '',
-            country: info.country || '',
-            level: info.level || '',
-            summary,
-            fine_summary: summary,
-          };
-        }
-      } catch { /* fall through to unknown */ }
-      return {
-        input: item, bin, known: false,
-        brand: '', type: '', issuer: '', country: '', level: '',
-        summary: `Unknown BIN ${bin}`, fine_summary: `Unknown BIN ${bin}`,
-      };
-    });
-    res.json({ success: true, count: results.length, results });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err?.message || 'BIN check failed' });
-  }
-});
 
 // =============================================================================
 // Tail endpoints — Reserve live DOGS endpoints historically delivered by

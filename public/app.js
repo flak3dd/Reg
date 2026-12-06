@@ -606,7 +606,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Update dock — the consolidated Payments button covers the whole
         // Batch / Checkout / Pay Advantage tab group.
         dockBtns.forEach(b => b.classList.remove('active'));
-        const dockTarget = (target === 'mod-checkout' || target === 'mod-top-checkouts' || target === 'mod-binkheck') ? 'mod-batch' : target;
+        const dockTarget = (target === 'mod-checkout' || target === 'mod-top-checkouts') ? 'mod-batch' : target;
         const activeBtn = document.querySelector(`.dock-btn[data-target="${dockTarget}"]`);
         if (activeBtn) activeBtn.classList.add('active');
 
@@ -684,9 +684,6 @@ document.addEventListener('DOMContentLoaded', () => {
             if (typeof startPayadvBatchPolling === 'function') startPayadvBatchPolling();
         } else if (typeof stopPayadvBatchPolling === 'function') {
             stopPayadvBatchPolling();
-        }
-        if (target === 'mod-binkheck') {
-            if (typeof initBinCheckModuleOnce === 'function') initBinCheckModuleOnce();
         }
     }
 
@@ -4162,144 +4159,4 @@ function buildCheckoutRetestButton(r) {
         checkPpsrMaintenance();
     }
 
-    // ── BIN CHECK MODULE ──
-    // Resolve BINs (first 6-8 digits) against the known-BIN database.
-    // Full PANs are never stored server-side; only the BIN prefix is cached.
-    let binCheckInitialized = false;
-    let binCheckLastResults = [];
-
-    function escapeHtml(s) {
-        return String(s ?? '')
-            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    }
-
-    function initBinCheckModuleOnce() {
-        if (binCheckInitialized) return;
-        binCheckInitialized = true;
-        const inputEl = document.getElementById('bin-check-input');
-        const runBtn = document.getElementById('btn-bin-check-run');
-        const sampleBtn = document.getElementById('btn-bin-check-sample');
-        const clearBtn = document.getElementById('btn-bin-check-clear');
-        const exportBtn = document.getElementById('btn-bin-check-export');
-        const resultsBody = document.getElementById('bin-check-results-body');
-        const countEl = document.getElementById('bin-check-count');
-        const uniqueEl = document.getElementById('bin-check-unique-count');
-        const unknownEl = document.getElementById('bin-check-unknown-count');
-        const errEl = document.getElementById('error-bin-check');
-        if (!inputEl || !runBtn || !resultsBody) return;
-
-        function setStatus(msg, isError) {
-            if (!errEl) return;
-            errEl.textContent = msg || '';
-            errEl.style.color = isError ? 'var(--rose, #e11d48)' : 'var(--text-muted)';
-        }
-
-        const SAMPLE = [
-            'John Doe|4564790011995921|03|27|157',
-            '5425 2334 3010 9903|12|28|123',
-            '4012001037141111',
-            '4242424242424242',
-            '371449635398431',
-            '408888'
-        ].join('\n');
-
-        function renderResults(results) {
-            if (!results || !results.length) {
-                resultsBody.innerHTML = '<tr><td colspan="8" class="table-empty">No results.</td></tr>';
-                return;
-            }
-            const uniqueBins = new Set(results.map(r => r.bin).filter(Boolean)).size;
-            const unknownCount = results.filter(r => !r.known).length;
-            if (countEl) countEl.textContent = String(results.length);
-            if (uniqueEl) uniqueEl.textContent = String(uniqueBins);
-            if (unknownEl) unknownEl.textContent = String(unknownCount);
-            resultsBody.innerHTML = results.map(r => {
-                const binCell = r.bin ? escapeHtml(r.bin) : '—';
-                const knownBadge = r.known
-                    ? '<span class="severity-badge" style="background: rgba(34,197,94,0.12); color: #22c55e; border: 1px solid rgba(34,197,94,0.35);">KNOWN</span>'
-                    : '<span class="severity-badge" style="background: rgba(239,68,68,0.12); color: #ef4444; border: 1px solid rgba(239,68,68,0.35);">UNKNOWN</span>';
-                return '<tr>'
-                    + '<td style="max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="' + escapeHtml(r.input) + '">' + escapeHtml(r.input) + '</td>'
-                    + '<td><strong>' + binCell + '</strong> ' + knownBadge + '</td>'
-                    + '<td>' + escapeHtml(r.brand || '—') + '</td>'
-                    + '<td>' + escapeHtml(r.type || '—') + '</td>'
-                    + '<td>' + escapeHtml(r.issuer || '—') + '</td>'
-                    + '<td>' + escapeHtml(r.country || '—') + '</td>'
-                    + '<td>' + escapeHtml(r.level || '—') + '</td>'
-                    + '<td style="max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="' + escapeHtml(r.summary) + '">' + escapeHtml(r.summary) + '</td>'
-                    + '</tr>';
-            }).join('');
-        }
-
-        async function runBinCheck() {
-            const raw = (inputEl.value || '').trim();
-            if (!raw) { setStatus('Paste at least one card or BIN.', true); return; }
-            const items = raw.split('\n').map(s => s.trim()).filter(Boolean);
-            if (!items.length) { setStatus('Paste at least one card or BIN.', true); return; }
-            if (items.length > 5000) { setStatus('Max 5000 inputs per batch.', true); return; }
-            runBtn.disabled = true;
-            const original = runBtn.textContent;
-            runBtn.textContent = 'Checking…';
-            setStatus('Checking ' + items.length + ' input(s)…', false);
-            try {
-                const res = await fetch('/api/bin-check', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'same-origin',
-                    body: JSON.stringify({ cards: items })
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok || !data.success) throw new Error(data.error || ('HTTP ' + res.status));
-                binCheckLastResults = data.results || [];
-                renderResults(binCheckLastResults);
-                setStatus('Checked ' + binCheckLastResults.length + ' input(s).', false);
-            } catch (e) {
-                setStatus(e.message || 'BIN check failed.', true);
-                binCheckLastResults = [];
-            } finally {
-                runBtn.disabled = false;
-                runBtn.textContent = original;
-            }
-        }
-
-        runBtn.addEventListener('click', runBinCheck);
-
-        sampleBtn.addEventListener('click', () => {
-            inputEl.value = SAMPLE;
-            setStatus('Sample inserted — click "Check BINs".', false);
-        });
-
-        clearBtn.addEventListener('click', () => {
-            inputEl.value = '';
-            binCheckLastResults = [];
-            renderResults([]);
-            if (countEl) countEl.textContent = '0';
-            if (uniqueEl) uniqueEl.textContent = '0';
-            if (unknownEl) unknownEl.textContent = '0';
-            setStatus('', false);
-        });
-
-        exportBtn.addEventListener('click', () => {
-            if (!binCheckLastResults.length) { setStatus('Nothing to export — run a check first.', true); return; }
-            const esc = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-            const headers = ['Input', 'BIN', 'Known', 'Brand', 'Type', 'Issuer', 'Country', 'Level', 'Summary'];
-            const csv = [headers.join(',')]
-                .concat(binCheckLastResults.map(r => [
-                    r.input, r.bin, r.known ? 'YES' : 'NO',
-                    r.brand, r.type, r.issuer, r.country, r.level, r.summary
-                ].map(esc).join(',')))
-                .join('\n');
-            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(blob);
-            a.download = 'bin-check-' + new Date().toISOString().slice(0, 10) + '.csv';
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setStatus('CSV exported.', false);
-        });
-
-        setStatus('', false);
-    }
 });
