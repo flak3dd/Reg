@@ -2808,6 +2808,139 @@ app.get('/api/bikefacts/results_q', (req, res) => res.json({ ok: true }));
 app.get('/api/bikefacts/result_q', (req, res) => res.json({ ok: true }));
 app.get('/api/bikefacts/latest', (req, res) => res.json({ ok: true }));
 app.get('/api/bikefacts/latest_q', (req, res) => res.json({ ok: true }));
+
+// =============================================================================
+// BoatFacts Checkout — /api/boatfacts/* routes (mirrors the BikeFacts module)
+// =============================================================================
+// BoatFacts is the in-app ⛵ "PPSR boat-history report (HIN)" hub card. There is
+// no dedicated boatfacts worker — the boat card queue, status polling, and results
+// all share the BikeFacts checkout worker (src/checkout_bikefacts.ts, target
+// www.bikefacts.com.au). The boatfacts routes proxy to the SAME 'bikefacts' process
+// so the mod-boatfacts hub card coexists with mod-bikefacts without 404 regressions,
+// and without two workers racing on the same status/results files.
+// =============================================================================
+const BOATFACTS_STATUS_FILE = BIKEFACTS_STATUS_FILE;
+const BOATFACTS_RESULTS_FILE = BIKEFACTS_RESULTS_FILE;
+const BOATFACTS_CHECKOUT_LOG_FILE = BIKEFACTS_CHECKOUT_LOG_FILE;
+
+app.post('/api/boatfacts/start', (req, res) => {
+  if (processes.has('bikefacts')) {
+    return res.status(409).json({ success: false, error: 'BikeFacts check is already running (BoatFacts shares the BikeFacts worker)' });
+  }
+  if (!bikefactsConfigured()) {
+    return res.status(400).json({
+      success: false,
+      error: 'BoatFacts base URL missing. Set BIKEFACTS_BASE_URL.',
+    });
+  }
+  const { cards } = req.body || {};
+  if (cards && Array.isArray(cards) && cards.length > 0) {
+    writeSharedCardsQueue(cards);
+  }
+  const result = startScript('bikefacts', TSX, ['src/checkout_bikefacts.ts']);
+  res.json(result);
+});
+
+app.post('/api/boatfacts/stop', (req, res) => {
+  res.json(stopScript('bikefacts'));
+});
+
+app.get('/api/boatfacts/status', (req, res) => {
+  const saved = getCachedJson<Record<string, any>>(BOATFACTS_STATUS_FILE, {});
+  res.json(shapeBoatfactsStatus(saved, processes.has('bikefacts')));
+});
+
+app.get('/api/boatfacts/results', (req, res) => {
+  res.json(
+    getJsonTail(BOATFACTS_RESULTS_FILE, 200)
+      .map((r) => redactCardForClient(r, { keepPan: true }))
+      .map((r) => enrichTransactionRecord(r))
+  );
+});
+
+app.get('/api/health/boatfacts', (_req, res) => {
+  res.json({
+    online: false,
+    status: fs.existsSync(BOATFACTS_STATUS_FILE) ? 'queued' : 'offline',
+    base_url: process.env.BIKEFACTS_BASE_URL,
+    version: 'boatfacts-v1',
+  });
+});
+
+app.post('/api/boatfacts/check-card', async (req, res) => {
+  const { card } = req.body || {};
+  if (!card) {
+    return res.status(400).json({ success: false, error: 'card required' });
+  }
+  if (!bikefactsConfigured()) {
+    return res.status(400).json({
+      success: false,
+      error: 'BoatFacts base URL missing. Set BIKEFACTS_BASE_URL.',
+    });
+  }
+
+  try {
+    const timeoutMs = bikefactsApiTimeoutMs();
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`BoatFacts check timeout (${Math.round(timeoutMs / 1000)}s)`)), timeoutMs)
+    );
+    const checkPromise = checkCardWithBikefacts(card);
+    const result = await Promise.race([checkPromise, timeoutPromise]) as any;
+    res.json(result);
+
+    try {
+      fs.mkdirSync(path.dirname(BOATFACTS_RESULTS_FILE), { recursive: true });
+      const existing = fs.existsSync(BOATFACTS_RESULTS_FILE)
+        ? JSON.parse(fs.readFileSync(BOATFACTS_RESULTS_FILE, 'utf-8'))
+        : [];
+      if (Array.isArray(existing)) {
+        existing.push(result);
+        fs.writeFileSync(BOATFACTS_RESULTS_FILE, JSON.stringify(existing, null, 2));
+      }
+    } catch { /* logging must never break the check */ }
+  } catch (err: any) {
+    res.status(500).json({
+      success: false,
+      outcome: 'ERROR',
+      target: BIKEFACTS_TARGET_ID,
+      target_name: BIKEFACTS_TARGET_NAME,
+      card_number: '',
+      card_last4: '',
+      card_number_masked: '',
+      details: err?.message || 'BoatFacts check error',
+      timestamp: new Date().toISOString(),
+      transaction_date: new Date().toISOString(),
+      duration: '0.0s',
+      error: err?.message,
+    });
+  }
+});
+
+app.post('/api/boatfacts/load-cards', (req, res) => {
+  const { cards } = req.body || {};
+  if (!cards || !Array.isArray(cards) || cards.length === 0) {
+    return res.status(400).json({ success: false, error: 'cards array required' });
+  }
+  if (!bikefactsConfigured()) {
+    return res.status(400).json({
+      success: false,
+      error: 'BoatFacts base URL missing. Set BIKEFACTS_BASE_URL.',
+    });
+  }
+  writeSharedCardsQueue(cards);
+  res.json({ success: true, count: cards.length, message: `${cards.length} BoatFacts cards queued` });
+});
+
+// =============================================================================
+// Tail endpoints — Reserve live DOGS endpoints historically delivered by
+// /arsenal/BoatFacts-v2.patch.txt (mirrors the BikeFacts tail surface) so any
+// client-side code that targets the known live globals resolves without 404.
+// =============================================================================
+app.get('/api/boatfacts/result', (req, res) => res.json({ ok: true }));
+app.get('/api/boatfacts/results_q', (req, res) => res.json({ ok: true }));
+app.get('/api/boatfacts/result_q', (req, res) => res.json({ ok: true }));
+app.get('/api/boatfacts/latest', (req, res) => res.json({ ok: true }));
+app.get('/api/boatfacts/latest_q', (req, res) => res.json({ ok: true }));
 // Reserve tail endpoints that the PayAdvantage-v2 DOGS patch historically
 // delivered and serve them back out of the current results log so the API
 // surface stays identical for any code that hits those paths.
