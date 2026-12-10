@@ -1028,7 +1028,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     ? `${histPan}${row.expiry ? ' | ' + row.expiry : ''}`
                     : (histLast4 ? `****${histLast4}${row.expiry ? ' | ' + row.expiry : ''}` : '—');
                 const cvvDisplay = row.card_cvv ? `<span class="code" style="font-size:0.8rem;letter-spacing:1px;">${escAttr(row.card_cvv)}</span>` : '—';
-                const interests = Array.isArray(row.interests) && row.interests.length > 0 ? `<strong>${row.interests.length}</strong> (${row.interests.join(', ')})` : 'None';
+                const interests = Array.isArray(row.interests) && row.interests.length > 0 ? `<strong>${row.interests.length}</strong> (${row.interests.map(v => esc(v)).join(', ')})` : 'None';
                 const flags = [];
                 if (row.stolen === true) flags.push('<span class="text-rose">Stolen</span>');
                 if (row.stolen === false) flags.push('<span class="text-emerald">Clean</span>');
@@ -2810,7 +2810,7 @@ function buildCheckoutRetestButton(r) {
             tr.id = `card-queue-row-${i}`;
             const qDisplay = card.card_number || card.card_last4 || '????';
             const qCvv = card.cvv || card.csc || '';
-            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${qDisplay}</td><td class="code">${esc(card.expiry_month)}/${esc(card.expiry_year)}${qCvv ? ' / ' + esc(qCvv) : ''}</td><td id="card-queue-status-${i}"><span class="badge">PENDING</span></td><td id="card-queue-details-${i}" class="text-muted">${card.cardholder_name || 'Queued'}</td>`;
+            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${esc(qDisplay)}</td><td class="code">${esc(card.expiry_month)}/${esc(card.expiry_year)}${qCvv ? ' / ' + esc(qCvv) : ''}</td><td id="card-queue-status-${i}"><span class="badge">PENDING</span></td><td id="card-queue-details-${i}" class="text-muted">${esc(card.cardholder_name || 'Queued')}</td>`;
             checkoutCardsQueueBody.appendChild(tr);
         });
     }
