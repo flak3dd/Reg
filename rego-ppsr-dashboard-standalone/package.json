@@ -1,0 +1,33 @@
+{
+  "name": "rego-ppsr-dashboard-standalone",
+  "version": "1.0.0",
+  "description": "Standalone bare-metal copy of the rego-ppsr-dashboard (Nexus Command Center) — Express dashboard + WA Rego / WAREGO checkout pipeline + PPSR card checking + BikeFacts / BoatFacts checkout lanes + Pay Advantage + Handoff Flow + Payment Flow orchestrators.",
+  "main": "dist/server.js",
+  "type": "module",
+  "bin": {
+    "rego-cli": "dist/cli.js"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "cli": "tsx src/cli.ts",
+    "test": "NODE_OPTIONS=--max-old-space-size=4096 vitest run",
+    "test:watch": "NODE_OPTIONS=--max-old-space-size=4096 vitest"
+  },
+  "dependencies": {
+    "@superserve/sdk": "^0.9.1",
+    "compression": "^1.8.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "playwright": "^1.64.1",
+    "playwright-extra": "^4.3.6",
+    "puppeteer-extra-plugin-stealth": "^2.11.2",
+    "ws": "^8.16.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.3",
+    "tsx": "^4.7.1"
+  }
+}
