@@ -59,3 +59,8 @@ archive/
 .crush/
 
 *.tmp
+# UI browser verification artifacts
+/tmp/ui-evidence/
+
+# card-data quarantine — never commit
+_carddata_quarantine/

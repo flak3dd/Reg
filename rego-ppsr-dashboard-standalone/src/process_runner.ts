@@ -13,12 +13,11 @@ import { spawn, ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
-import { pythonExecutable, ppsrRunnerDir } from './python.js';
+import { pythonExecutable } from './python.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const PYTHON = pythonExecutable(rootDir);
-const PPSR_RUNNER_DIR = ppsrRunnerDir(rootDir);
 
 // ── Shared registries ────────────────────────────────────────────────────────
 export const processes = new Map<
@@ -67,17 +66,10 @@ export function startScript(key: string, cmd: string, args: string[]) {
   // the whole tree (npx → tsx → node → browser). Without it, SIGINT only hits the npm
   // wrapper, the real worker survives and two runs thrash the same status/results files.
   const resolvedCmd = cmd === 'python3' ? PYTHON : cmd;
-  const env: Record<string, string | undefined> = { ...process.env };
-  // PPSR scripts live in the sibling ppsr/ directory; PYTHONPATH lets them resolve
-  // `from ppsr.run import ...` regardless of cwd.
-  if (resolvedCmd === PYTHON) {
-    env.PYTHONPATH = '/Users/adminuser/r';
-  }
   const proc = spawn(resolvedCmd, args, {
     cwd: rootDir,
     shell: false,
     detached: process.platform !== 'win32',
-    env,
   });
   if (proc.pid) spawnedGroups.set(key, { pid: proc.pid, startedAt: Date.now() });
   processes.set(key, { process: proc, status: 'running', startTime: Date.now() });

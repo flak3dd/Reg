@@ -1,8 +1,10 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import compression from 'compression';
 import { createServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
+import crypto from 'crypto';
 import { spawn, execSync, ChildProcess } from 'child_process';
 import fs from 'fs';
 import fsp from 'fs/promises';
@@ -30,10 +32,15 @@ import {
   generateRandomName,
   formatCardToPipe,
   capCardholderName,
+  luhnValid,
+  detectCardType,
+  validateCardNumber,
+  getSupportedCardTypes,
 } from './checkout_helpers.js';
 import { createPaymentFlowController } from './payment_flow.js';
 import { createHandoffFlowController } from './handoff_flow.js';
-import { pythonExecutable, ppsrRunnerDir } from './python.js';
+import { sessions } from './sessions.js';
+import { pythonExecutable } from './python.js';
 import { TOP_5_TARGETS, runDirectCheckout } from './direct_checkout.js';
 import {
   checkCardWithPayAdvantage,
@@ -54,6 +61,20 @@ import {
 } from './checkout_bikefacts.js';
 import { enrichTransactionRecord } from './bin_lookup.js';
 import { getFingerprintRotation, type FingerprintProfile } from './fingerprint.js';
+import {
+  getProxyZones as getPoolProxyZones,
+  getIPRoyalEndpoints,
+  hasIPRoyalPool,
+  IPROYAL_POOL_SIZE,
+  buildIPRoyalConfig,
+  getNextHealthyIPRoyalEndpoint,
+  markIPRoyalFailure,
+  markIPRoyalSuccess,
+  reloadIPRoyalPool,
+  setProxyEnabled,
+} from './browser.js';
+export { sessions };
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 // Resolve monorepo root whether launched via tsx (src/) or node dist/server.js
@@ -117,13 +138,14 @@ const wss = new WebSocketServer({ server });
 
 export { app, server, wss };
 
-const PORT = process.env.PORT || 3050;
+const PORT = Number(process.env.PORT) || 3050;
+const HOST = process.env.HOST || '0.0.0.0';
+// HOST binds the listener (set HOST=127.0.0.1 to keep the API off shared interfaces)
 
 // Paths to files and directories
 const DATA_DIR = path.join(rootDir, 'data');
+sessions.configure(DATA_DIR);
 const PPSR_DIR = path.join(rootDir, 'ppsr');
-// Sibling directory that contains the real ppsr/run.py + its .venv
-const PPSR_RUNNER_DIR = ppsrRunnerDir(rootDir);
 const RESULTS_DIR = path.join(rootDir, 'results');
 const SCREENSHOTS_DIR = path.join(rootDir, 'screenshots');
 const HITS_DIR = path.join(SCREENSHOTS_DIR, 'hits');
@@ -279,24 +301,145 @@ function saveQueue(plates: string[], source: 'manual' | 'history' | 'retest' | '
   return plateSetQueue(plates, { source, markQueued: true });
 }
 
-  // Unauthenticated readiness probe (Docker HEALTHCHECK / orchestrators)
-app.get('/api/ready', (_req, res) => {
-  res.status(200).json({ status: 'ready' });
+// Auth configuration — LOGIN_PASSWORD required unless DEV_ALLOW_DEFAULT_PASSWORD=1.
+const DEV_ALLOW_DEFAULT_PASSWORD =
+  process.env.DEV_ALLOW_DEFAULT_PASSWORD === '1' ||
+  process.env.DEV_ALLOW_DEFAULT_PASSWORD === 'true';
+const DEFAULT_DEV_PASSWORD = 'autonomai';
+const LOGIN_PASSWORD: string =
+  process.env.LOGIN_PASSWORD ||
+  (DEV_ALLOW_DEFAULT_PASSWORD ? DEFAULT_DEV_PASSWORD : '');
+const AUTH_COOKIE_NAME = 'autonomai_session';
+const COOKIE_SECURE =
+  process.env.COOKIE_SECURE === 'true' ||
+  process.env.NODE_ENV === 'production';
+
+
+/** Constant-time password compare (length-mismatch safe). */
+export function passwordsMatch(provided: string, expected: string): boolean {
+  if (typeof provided !== 'string' || typeof expected !== 'string' || !expected) {
+    return false;
+  }
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) {
+    // Burn a constant-time compare so timing does not leak expected length trivially.
+    const dummy = Buffer.alloc(a.length || 1);
+    crypto.timingSafeEqual(dummy, dummy);
+    return false;
+  }
+  return crypto.timingSafeEqual(a, b);
+}
+
+// Login rate limit: 5 attempts / minute / IP
+const LOGIN_RATE_WINDOW_MS = 60_000;
+const LOGIN_RATE_MAX = 5;
+const loginAttempts = new Map<string, number[]>();
+
+function clientIp(req: express.Request): string {
+  const xf = req.headers['x-forwarded-for'];
+  if (typeof xf === 'string' && xf.trim()) return xf.split(',')[0].trim();
+  return req.socket?.remoteAddress || req.ip || 'unknown';
+}
+
+function isLoginRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const windowStart = now - LOGIN_RATE_WINDOW_MS;
+  const prev = (loginAttempts.get(ip) || []).filter(t => t > windowStart);
+  loginAttempts.set(ip, prev);
+  return prev.length >= LOGIN_RATE_MAX;
+}
+
+function recordLoginAttempt(ip: string): void {
+  const now = Date.now();
+  const windowStart = now - LOGIN_RATE_WINDOW_MS;
+  const prev = (loginAttempts.get(ip) || []).filter(t => t > windowStart);
+  prev.push(now);
+  loginAttempts.set(ip, prev);
+}
+
+/** Require confirm=1 / confirm:true on export endpoints that return full secrets. */
+function exportConfirmed(req: express.Request): boolean {
+  const q = req.query?.confirm;
+  const b = (req.body && (req.body as any).confirm) as unknown;
+  return (
+    q === '1' ||
+    q === 'true' ||
+    b === true ||
+    b === 1 ||
+    b === '1' ||
+    b === 'true'
+  );
+}
+
+export function generateToken(): string {
+  return crypto.randomUUID();
+}
+
+export function parseCookies(header: string | undefined): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  if (!header) return cookies;
+  header.split(';').forEach(cookie => {
+    const [name, ...rest] = cookie.trim().split('=');
+    if (name) cookies[name] = rest.join('=');
+  });
+  return cookies;
+}
+
+export function setAuthCookie(res: express.Response, token: string) {
+  const securePart = COOKIE_SECURE ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${AUTH_COOKIE_NAME}=${token}; HttpOnly; Path=/; Max-Age=${60 * 60 * 24 * 7}; SameSite=Lax${securePart}`
+  );
+}
+
+export function clearAuthCookie(res: express.Response) {
+  res.setHeader('Set-Cookie', `${AUTH_COOKIE_NAME}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax`);
+}
+
+export function isAuthenticated(req: express.Request): boolean {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[AUTH_COOKIE_NAME];
+  return token ? sessions.has(token) : false;
+}
+
+// Auth middleware for API routes
+export function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (isAuthenticated(req)) {
+    return next();
+  }
+  res.status(401).json({ error: 'Unauthorized' });
+}
+
+// Public login page (and its CSS). Dashboard entrypoints are auth-gated below.
+app.get('/login.html', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(rootDir, 'public', 'login.html'));
 });
-app.get('/api/health/direct-checkout', (_req, res) => {
-  res.json({ ok: true, version: 'direct-checkout-v1' });
+app.get('/style.css', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+  res.sendFile(path.join(rootDir, 'public', 'style.css'));
 });
-// Lightweight health for probes — no secrets; no auth required
-app.get('/api/health', (_req, res) => {
-  res.status(200).json({ status: 'healthy' });
+app.get('/ui.css', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+  res.sendFile(path.join(rootDir, 'public', 'ui.css'));
 });
 
-// Root route — serve dashboard directly (no auth gate)
-app.get('/', (_req, res) => {
+// Auth-gate dashboard static entrypoints (W5)
+app.get('/index.html', (req, res) => {
+  if (!isAuthenticated(req)) return res.redirect(302, '/login.html');
+  res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(path.join(rootDir, 'public', 'index.html'));
 });
+app.get('/app.js', (req, res) => {
+  if (!isAuthenticated(req)) return res.status(401).type('text').send('Unauthorized');
+  res.type('application/javascript');
+  res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
+  res.sendFile(path.join(rootDir, 'public', 'app.js'));
+});
 
-// Remaining public static assets (CSS, JS, images). index.html served by root route.
+// Remaining public static assets (CSS, images). index.html/app.js handled above.
 // Fingerprinted assets use ?v= query; long maxAge is safe for immutable CSS/JS/images.
 app.use(
   express.static(path.join(rootDir, 'public'), {
@@ -314,12 +457,71 @@ app.use(
   })
 );
 
-// Artifact mounts (payment screenshots, HTML dumps, debug pages) — open access
-app.use('/screenshots', express.static(SCREENSHOTS_DIR));
-app.use('/screenshots/ppsr', express.static(path.join(SCREENSHOTS_DIR, 'ppsr')));
-app.use('/screenshots/hits', express.static(path.join(SCREENSHOTS_DIR, 'hits')));
-app.use('/screenshots/wa_checkout', express.static(WA_CHECKOUT_SCREENSHOTS_DIR));
-app.use('/debug-logs', express.static(DEBUG_LOGS_DIR));
+// Protect sensitive artifact mounts (payment screenshots, HTML dumps, debug pages)
+function requireAuthStatic(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (isAuthenticated(req)) return next();
+  res.status(401).type('text').send('Unauthorized');
+}
+app.use('/screenshots', requireAuthStatic, express.static(SCREENSHOTS_DIR));
+app.use('/screenshots/ppsr', requireAuthStatic, express.static(path.join(SCREENSHOTS_DIR, 'ppsr')));
+app.use('/screenshots/hits', requireAuthStatic, express.static(path.join(SCREENSHOTS_DIR, 'hits')));
+app.use('/screenshots/wa_checkout', requireAuthStatic, express.static(WA_CHECKOUT_SCREENSHOTS_DIR));
+app.use('/debug-logs', requireAuthStatic, express.static(DEBUG_LOGS_DIR));
+
+// Unauthenticated readiness probe (Docker HEALTHCHECK / orchestrators)
+app.get('/api/ready', (_req, res) => {
+  res.status(200).json({ status: 'ready' });
+});
+app.get('/api/health/direct-checkout', (_req, res) => {
+  res.json({ ok: true, version: 'direct-checkout-v1' });
+});
+// Lightweight health for probes — no secrets; no auth required
+app.get('/api/health', (_req, res) => {
+  res.status(200).json({ status: 'healthy' });
+});
+
+// Auth endpoints (rate-limited, timing-safe)
+app.post('/api/login', (req, res) => {
+  const ip = clientIp(req);
+  if (isLoginRateLimited(ip)) {
+    console.warn(`[auth] login rate-limited ip=${ip}`);
+    return res.status(429).json({ success: false, error: 'Too many login attempts. Try again later.' });
+  }
+  recordLoginAttempt(ip);
+
+  if (!LOGIN_PASSWORD) {
+    console.error('[auth] LOGIN_PASSWORD is not configured');
+    return res.status(503).json({ success: false, error: 'Login not configured' });
+  }
+
+  const { password } = req.body || {};
+  if (typeof password === 'string' && passwordsMatch(password, LOGIN_PASSWORD)) {
+    const token = generateToken();
+    sessions.add(token);
+    setAuthCookie(res, token);
+    console.log(`[auth] login success ip=${ip}`);
+    return res.json({ success: true });
+  }
+  console.warn(`[auth] login failed ip=${ip}`);
+  res.status(401).json({ success: false, error: 'Invalid password' });
+});
+
+app.post('/api/logout', (req, res) => {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[AUTH_COOKIE_NAME];
+  if (token) sessions.delete(token);
+  clearAuthCookie(res);
+  res.json({ success: true });
+});
+
+// Protect root route — serve login.html if not authenticated
+app.get('/', (req, res) => {
+  if (isAuthenticated(req)) {
+    res.sendFile(path.join(rootDir, 'public', 'index.html'));
+  } else {
+    res.sendFile(path.join(rootDir, 'public', 'login.html'));
+  }
+});
 
 // Process registry — shared with the node CLI via src/process_runner.ts
 // (server re-exports startScript/stopScript/appendToLogBuffer below for tests).
@@ -334,7 +536,10 @@ import {
 } from './process_runner.js';
 export { appendToLogBuffer, startScript, stopScript };
 
-// Checkout status (open access; browser sends session cookie same-origin)
+// Protect all API routes (including checkout status — previously leaked pending payment + logs)
+app.use('/api', requireAuth);
+
+// Checkout status (authenticated polling; browser sends session cookie same-origin)
 /** Live/fail only — hide NO_PAYMENT_REQUIRED and other skip statuses from Checkout Results UI. */
 function isCheckoutLiveOrFailResult(r: any): boolean {
   const s = String(r?.status || '').toUpperCase().replace(/\s+/g, '_');
@@ -429,13 +634,13 @@ app.post('/api/control/:action', (req, res) => {
       // Batch or single via ppsr/run.py --batch (supports list of cards from ppsr/input_cards.txt)
       const count = Math.max(1, parseInt(String(req.body.count || '1'), 10));
       const visible = !!req.body.visible;
-      const pyArgs = [path.join(PPSR_RUNNER_DIR, 'run.py'), '--batch', '--count', String(count)];
+      const pyArgs = ['ppsr/run.py', '--batch', '--count', String(count)];
       if (visible) {
         pyArgs.push('--visible');
       } else {
         pyArgs.push('--headless');
       }
-      result = startScript('ppsr', PYTHON, pyArgs);
+      result = startScript('ppsr', 'python3', pyArgs);
     } else {
       return res.status(400).json({ error: 'invalid processKey' });
     }
@@ -613,14 +818,82 @@ app.delete('/api/cards', (req, res) => {
   }
 });
 
+// ═══════════════════════════════════════════════════════════════
+// Smart Card Validation — real-time Luhn + type detection
+// ═══════════════════════════════════════════════════════════════
+
+/**
+ * POST /api/card-validate
+ * Validate a card number with comprehensive checks:
+ *   - Luhn algorithm validation
+ *   - Card type detection (Visa, Mastercard, Amex, etc.)
+ *   - Length validation
+ *   - Issuer prefix plausibility
+ */
+app.post('/api/card-validate', requireAuth, (req, res) => {
+  const { number } = req.body;
+  if (!number || typeof number !== 'string') {
+    return res.status(400).json({ error: 'Card number is required' });
+  }
+
+  const result = validateCardNumber(number);
+
+  return res.json({
+    valid: result.valid,
+    cardType: result.cardType,
+    luhnValid: result.luhnValid,
+    plausibleIssuer: result.plausibleIssuer,
+    lengthValid: result.lengthValid,
+    digitsOnly: result.digitsOnly,
+    length: number.replace(/\s/g, '').length,
+    errors: result.errors,
+    suggestions: result.suggestions,
+  });
+});
+
+/**
+ * POST /api/card-type
+ * Detect card type from PAN without full validation.
+ */
+app.post('/api/card-type', requireAuth, (req, res) => {
+  const { number } = req.body;
+  if (!number || typeof number !== 'string') {
+    return res.status(400).json({ error: 'Card number is required' });
+  }
+
+  const cardType = detectCardType(number);
+  const luhn = luhnValid(number);
+
+  return res.json({
+    cardType,
+    luhnValid: luhn,
+    detected: !!cardType,
+  });
+});
+
+/**
+ * GET /api/card-types
+ * List all supported card types and their patterns.
+ */
+app.get('/api/card-types', requireAuth, (_req, res) => {
+  return res.json({
+    cardTypes: getSupportedCardTypes(),
+  });
+});
+
 // Results queries — Database VIN logs show full PAN; CVV still stripped
 app.get('/api/results', (req, res) => {
   const rows = getCachedJson<any[]>(PPSR_RESULTS_JSON, []);
   res.json(Array.isArray(rows) ? rows : []);
 });
 
-// Export live cards from all result sources in cc|mm|yy|cvv format
+// Export live cards from all result sources in cc|mm|yy|cvv format (requires confirm=1)
 app.get('/api/results/export-live', (req, res) => {
+  if (!exportConfirmed(req)) {
+    return res.status(403).json({
+      error: 'Export requires explicit confirm=1 query flag',
+    });
+  }
   const lines: string[] = [];
   const seen = new Set<string>();
 
@@ -689,16 +962,12 @@ app.post('/api/search', (req, res) => {
     }
   } catch (_) {}
 
-  const args = [path.join(PPSR_RUNNER_DIR, 'run.py'), '--card', cardLine, '--output-json', '--headless'];
+  const args = ['ppsr/run.py', '--card', cardLine, '--output-json', '--headless'];
   if (vin) args.push('--vin', String(vin));
   if (email) args.push('--email', String(email));
   if (card_holder) args.push('--card-holder', String(card_holder));
 
-  const proc = spawn(PYTHON, args, {
-    cwd: rootDir,
-    shell: false,
-    env: { ...process.env, PYTHONPATH: '/Users/adminuser/r' },
-  });
+  const proc = spawn(PYTHON, args, { cwd: rootDir, shell: false });
   let out = '';
   let jsonResult: any = null;
   let responded = false;
@@ -730,8 +999,7 @@ app.post('/api/search', (req, res) => {
     }
   });
 
-  let stderrOut = '';
-  proc.stderr?.on('data', d => { stderrOut += d.toString(); });
+  proc.stderr?.on('data', () => {});
 
   proc.on('close', () => {
     clearTimeout(killTimer);
@@ -755,34 +1023,7 @@ app.post('/api/search', (req, res) => {
     const matching = all.slice().reverse().find((r: any) => r.card_number === cleanNum);
     if (matching) return res.json(matching);
 
-    // Attempt to extract any useful error info from raw output
-    let detectedError: string | null = null;
-    const lowerOut = out.toLowerCase();
-    if (lowerOut.includes('traceback')) {
-      const tbMatch = out.match(/Traceback \(most recent call last\):\n([\s\S]*?)(?:\n\w+\.py|\n\s+at |\Z)/);
-      if (tbMatch) detectedError = `Python traceback: ${tbMatch[1].trim().slice(0, 300)}`;
-    } else if (lowerOut.includes('error') && !lowerOut.includes('error</dt>')) {
-      // Grab the last non-empty line as a potential error message
-      const lines = out.split('\n').filter(Boolean);
-      if (lines.length > 0) {
-        const lastLines = lines.slice(-5).join(' | ');
-        detectedError = `Process output: ${lastLines.slice(0, 300)}`;
-      }
-    }
-
-    // Detect path/spawn-related errors that aren't in stdout (e.g. missing script file)
-    const lowerStderr = stderrOut.toLowerCase();
-    if (!detectedError && (lowerStderr.includes('no such file') || lowerStderr.includes('cannot open'))) {
-      detectedError = `Python execution failed: ${stderrOut.trim().slice(0, 400)}`;
-    } else if (!detectedError && (lowerOut.includes('no such file') || lowerOut.includes('cannot open'))) {
-      detectedError = `Python execution failed: ${out.trim().slice(0, 400)}`;
-    }
-
-    res.json({
-      success: false,
-      error: detectedError || 'No result produced by automation',
-      raw: out.slice(0, 1000)
-    });
+    res.json({ success: false, error: 'No result produced by automation', raw: out.slice(0, 1000) });
   });
 });
 
@@ -980,8 +1221,13 @@ app.post('/api/checkout/retest', (req, res) => {
   });
 });
 
-// Export live + dead checkout cards as CSV.
+// Export live + dead checkout cards as CSV (requires confirm=1).
 app.get('/api/checkout/export-cards', (req, res) => {
+  if (!exportConfirmed(req)) {
+    return res.status(403).json({
+      error: 'Export requires explicit confirm=1 query flag',
+    });
+  }
   const results = getCachedJson<any[]>(WA_CHECKOUT_RESULTS_JSON, []);
   const rows: string[] = [];
   rows.push('plate,status,cardholder_name,card_number,card_expiry,card_cvv,outcome_reason,timestamp');
@@ -1370,13 +1616,10 @@ app.post('/api/ppsr/results/clear', (req, res) => {
 
 app.get('/api/ppsr/generate-vin', (req, res) => {
   const { wmi, year } = req.query;
-  const args = [path.join(PPSR_RUNNER_DIR, 'run.py'), '--generate-vin'];
+  const args = ['ppsr/run.py', '--generate-vin'];
   if (wmi) args.push('--wmi', String(wmi));
   if (year) args.push('--year', String(year));
-  const proc = spawn(PYTHON, args, {
-    cwd: rootDir, shell: false,
-    env: { ...process.env, PYTHONPATH: '/Users/adminuser/r' },
-  });
+  const proc = spawn(PYTHON, args, { cwd: rootDir, shell: false });
   let out = '';
   proc.on('error', err => {
     res.status(500).json({ error: 'Failed to spawn VIN generator: ' + err.message });
@@ -1389,12 +1632,9 @@ app.get('/api/ppsr/generate-vin', (req, res) => {
 
 app.get('/api/ppsr/generate-person', (req, res) => {
   const { gender } = req.query;
-  const args = [path.join(PPSR_RUNNER_DIR, 'run.py'), '--generate-person'];
+  const args = ['ppsr/run.py', '--generate-person'];
   if (gender) args.push('--gender', String(gender));
-  const proc = spawn(PYTHON, args, {
-    cwd: rootDir, shell: false,
-    env: { ...process.env, PYTHONPATH: '/Users/adminuser/r' },
-  });
+  const proc = spawn(PYTHON, args, { cwd: rootDir, shell: false });
   let out = '';
   proc.on('error', err => {
     res.status(500).json({ error: 'Failed to spawn person generator: ' + err.message });
@@ -1411,10 +1651,10 @@ const REGO_LOG_FILE = path.join(rootDir, 'logs', 'rego_finder.log');
 
 app.post('/api/rego/start', (req, res) => {
   const { start_plate, num_workers } = req.body;
-  const args = [path.join(PPSR_RUNNER_DIR, 'rego_finder.py'), '--start'];
+  const args = ['ppsr/rego_finder.py', '--start'];
   if (start_plate) args.push('--plate', String(start_plate));
   if (num_workers) args.push('--workers', String(num_workers));
-  const result = startScript('rego_finder', PYTHON, args);
+  const result = startScript('rego_finder', 'python3', args);
   res.json(result);
 });
 
@@ -1491,37 +1731,78 @@ app.get('/api/rego/history', (req, res) => {
 const PROXY_HEALTH_FILE = path.join(DATA_DIR, 'proxy_health.json');
 
 app.get('/api/proxy/zones', (req, res) => {
-  const zones = [
-    { id: 'au', label: 'Australia', country: 'au', healthy: true, latency: 0, lastChecked: 0, failCount: 0 },
-    { id: 'us', label: 'United States', country: 'us', healthy: true, latency: 0, lastChecked: 0, failCount: 0 },
-    { id: 'eu', label: 'Europe (DE)', country: 'de', healthy: true, latency: 0, lastChecked: 0, failCount: 0 },
-    { id: 'uk', label: 'United Kingdom', country: 'gb', healthy: true, latency: 0, lastChecked: 0, failCount: 0 },
-    { id: 'jp', label: 'Japan', country: 'jp', healthy: true, latency: 0, lastChecked: 0, failCount: 0 },
-  ];
-  // Merge with health file if it exists (cached by mtime)
+  // Live pool snapshot: Bright Data zones + IPRoyal sticky endpoints, already
+  // carrying in-memory health for the current process.
+  const zones = getPoolProxyZones();
+
+  // Merge persisted health (survives restarts) for endpoints not yet touched
+  // by this process lifetime.
   const saved = getCachedJson<any[]>(PROXY_HEALTH_FILE, []);
   saved.forEach((sz: any) => {
     const z = zones.find(z => z.id === sz.id);
-    if (z) { z.healthy = sz.healthy; z.latency = sz.latency; z.lastChecked = sz.lastChecked; z.failCount = sz.failCount; }
+    if (z && z.lastChecked === 0) {
+      z.healthy = sz.healthy;
+      z.latency = sz.latency;
+      z.lastChecked = sz.lastChecked;
+      z.failCount = sz.failCount;
+    }
   });
-  const configured = !!(process.env.BRIGHTDATA_USER && process.env.BRIGHTDATA_PASS);
-  res.json({ zones, configured, enabled: proxyEnabledState });
+
+  const brightDataConfigured = !!(process.env.BRIGHTDATA_USER && process.env.BRIGHTDATA_PASS);
+  res.json({
+    zones,
+    configured: brightDataConfigured || hasIPRoyalPool(),
+    brightDataConfigured,
+    iproyal: {
+      enabled: hasIPRoyalPool(),
+      poolSize: IPROYAL_POOL_SIZE(),
+      healthy: getIPRoyalEndpoints().filter(e => e.healthy).length,
+    },
+    enabled: proxyEnabledState,
+  });
 });
 
-let proxyEnabledState = false;
+// Disk is the single source of truth for proxy enablement: checkout.ts reads
+// this same file at session start, so the in-process state must mirror it or the
+// dashboard reports a value that the automation does not actually use.
+const PROXY_ENABLED_FILE = path.join(DATA_DIR, 'proxy_enabled.json');
+
+function readProxyEnabledFromDisk(): boolean {
+  try {
+    if (!fs.existsSync(PROXY_ENABLED_FILE)) return false;
+    return JSON.parse(fs.readFileSync(PROXY_ENABLED_FILE, 'utf-8')).enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+let proxyEnabledState = readProxyEnabledFromDisk();
+// Seed browser.ts so in-process launches (e.g. proxy health checks, any
+// launcher call made by this process) honour the persisted toggle, not just
+// subprocesses that re-read the file.
+setProxyEnabled(proxyEnabledState);
 
 app.post('/api/proxy/toggle', (req, res) => {
   proxyEnabledState = !!req.body.enabled;
   // Write config file for checkout.ts to read on startup
   try {
-    fs.writeFileSync(path.join(DATA_DIR, 'proxy_enabled.json'), JSON.stringify({ enabled: proxyEnabledState }));
+    fs.writeFileSync(PROXY_ENABLED_FILE, JSON.stringify({ enabled: proxyEnabledState }));
   } catch {}
+  setProxyEnabled(proxyEnabledState);
   res.json({ enabled: proxyEnabledState });
 });
 
 app.post('/api/proxy/test', async (req, res) => {
   const { zoneId } = req.body;
   if (!zoneId) return res.status(400).json({ error: 'zoneId required' });
+
+  // IPRoyal sticky endpoints use the shared pool health check (marks pool state).
+  const royalEndpoints = getIPRoyalEndpoints();
+  if (royalEndpoints.some(e => e.id === zoneId)) {
+    const { checkProxyHealth } = await import('./browser.js');
+    const result = await checkProxyHealth(zoneId);
+    return res.json({ ...result, zone: zoneId, pool: 'iproyal' });
+  }
 
   const BRIGHTDATA_HOST = process.env.BRIGHTDATA_HOST || 'brd.superproxy.io';
   const BRIGHTDATA_PORT = process.env.BRIGHTDATA_PORT || '33335';
@@ -1609,6 +1890,44 @@ app.post('/api/proxy/test', async (req, res) => {
   }
 });
 
+// IPRoyal pool diagnostics — no credentials leaked, shape only.
+app.get('/api/proxy/pool', (_req, res) => {
+  const endpoints = getIPRoyalEndpoints();
+  res.json({
+    enabled: hasIPRoyalPool(),
+    poolSize: IPROYAL_POOL_SIZE(),
+    healthy: endpoints.filter(e => e.healthy).length,
+    failThreshold: 3,
+    endpoints: endpoints.map(e => ({
+      id: e.id,
+      label: e.label,
+      host: e.host,
+      port: e.port,
+      username: `${e.username.slice(0, 4)}…`, // mask — never leak full proxy user
+      healthy: e.healthy,
+      latency: e.latency,
+      lastChecked: e.lastChecked,
+      failCount: e.failCount,
+    })),
+  });
+});
+
+// Hot-reload the IPRoyal pool from a posted endpoint list (or re-read env).
+// Used by ops after credential rotation — no restart required.
+app.post('/api/proxy/pool/reload', (req, res) => {
+  const raw = req.body.raw || process.env.IPROYAL_ENDPOINTS || '';
+  try {
+    const refreshed = reloadIPRoyalPool(raw);
+    res.json({
+      ok: true,
+      poolSize: refreshed.length,
+      healthy: refreshed.filter(e => e.healthy).length,
+    });
+  } catch (e: any) {
+    res.status(400).json({ ok: false, error: e.message });
+  }
+});
+
 // ─── PortBeacon Routes ───────────────────────────────────────────────────────
 
 app.post('/api/portbeacon/start', (req, res) => {
@@ -1635,34 +1954,9 @@ app.get('/api/portbeacon/status', (req, res) => {
 const DASHBOARD_LOG_FILE = path.join(rootDir, 'logs', 'dashboard.log');
 const EXECUTION_LOG_FILE = path.join(rootDir, 'logs', 'execution.log');
 
-// Ensure log directory exists
-const logsDir = path.join(rootDir, 'logs');
-if (!fs.existsSync(logsDir)) {
-  fs.mkdirSync(logsDir, { recursive: true });
-}
-
-/**
- * Append a timestamped line to the dashboard log file.
- * Also writes to execution.log for process/execution-related entries.
- */
-function writeDashboardLog(line: string, category: 'info' | 'error' | 'execution' = 'info'): void {
-  const timestamp = new Date().toISOString();
-  const formatted = `[${timestamp}] [${category.toUpperCase()}] ${line}`;
-  try {
-    fs.appendFileSync(DASHBOARD_LOG_FILE, formatted + '\n');
-  } catch {}
-  if (category === 'execution' || category === 'error') {
-    try {
-      fs.appendFileSync(EXECUTION_LOG_FILE, formatted + '\n');
-    } catch {}
-  }
-}
-
 app.get('/api/system-logs', (req, res) => {
   const lines = Math.min(500, parseInt(String(req.query.lines || '100'), 10));
   const allLogs: { source: string; line: string; timestamp?: string }[] = [];
-
-  writeDashboardLog(`System-logs API polled (requested ${lines} lines)`, 'info');
 
   // 1. Collect from in-memory log buffers (live running processes)
   for (const [processKey, buffer] of logBuffers.entries()) {
@@ -2108,8 +2402,14 @@ wss.on('connection', (ws, req) => {
     console.warn('[WS] client socket error:', err.message);
   });
 
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[AUTH_COOKIE_NAME];
+  if (!token || !sessions.has(token)) {
+    try { ws.close(1008, 'Unauthorized'); } catch {}
+    return;
+  }
+
   console.log('Client connected to WebSockets');
-  writeDashboardLog(`WebSocket client connected from ${req.socket.remoteAddress}`, 'info');
 
   // Push existing log buffers to the newly connected client
   for (const [processKey, buffer] of logBuffers.entries()) {
@@ -2139,7 +2439,6 @@ wss.on('connection', (ws, req) => {
 
   ws.on('close', () => {
     console.log('Client disconnected from WebSockets');
-    writeDashboardLog('WebSocket client disconnected', 'info');
   });
 });
 
@@ -2480,6 +2779,18 @@ const isMain = import.meta.url === pathToFileURL(path.resolve(process.argv[1] ||
 
 // Start backend only when this module is the entry point
 if (isMain) {
+  if (!LOGIN_PASSWORD) {
+    console.error(
+      'FATAL: LOGIN_PASSWORD must be set (or DEV_ALLOW_DEFAULT_PASSWORD=1 for local dev only).'
+    );
+    process.exit(1);
+  }
+  if (!process.env.LOGIN_PASSWORD && DEV_ALLOW_DEFAULT_PASSWORD) {
+    console.warn(
+      'WARNING: Using default LOGIN_PASSWORD via DEV_ALLOW_DEFAULT_PASSWORD. Never enable this in production.'
+    );
+  }
+
   freePort(PORT);
 
   server.on('error', (err: any) => {
@@ -2488,7 +2799,7 @@ if (isMain) {
       freePort(PORT);
       setTimeout(() => {
         server.close();
-        server.listen(PORT, () => {
+        server.listen(PORT, HOST, () => {
           console.log(`Backend API Server running at http://localhost:${PORT}`);
         });
       }, 1000);
@@ -2497,9 +2808,8 @@ if (isMain) {
     }
   });
 
-  server.listen(PORT, () => {
+  server.listen(PORT, HOST, () => {
     console.log(`Backend API Server running at http://localhost:${PORT}`);
-    writeDashboardLog(`Backend API Server started on port ${PORT}`, 'info');
   });
 }
 

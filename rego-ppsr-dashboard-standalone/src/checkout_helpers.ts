@@ -143,6 +143,125 @@ export function luhnValid(pan: string): boolean {
   return sum % 10 === 0;
 }
 
+/**
+ * Known card issuer patterns for type detection.
+ */
+interface CardTypePattern {
+  type: string;
+  patterns: RegExp[];
+  lengths: number[];
+}
+
+const CARD_TYPE_PATTERNS: CardTypePattern[] = [
+  { type: 'Visa', patterns: [/^4/], lengths: [13, 16, 19] },
+  { type: 'MasterCard', patterns: [/^5[1-5]/, /^2[2-7]/], lengths: [16, 19] },
+  { type: 'AmericanExpress', patterns: [/^3[47]/], lengths: [15] },
+  { type: 'Discover', patterns: [/^6(?:011|5)/, /^622(?:12[6-9]|1[3-9][0-9]|[2-8][0-9]{2}|9[0-1][0-9]|92[0-5])/], lengths: [16, 19] },
+  { type: 'DinersClub', patterns: [/^3(?:0[0-5]|[68])/], lengths: [14, 16, 19] },
+  { type: 'JCB', patterns: [/^35(?:2[89]|[3-8])/], lengths: [16, 19] },
+  { type: 'UnionPay', patterns: [/^62/], lengths: [16, 17, 18, 19] },
+  { type: 'Maestro', patterns: [/^(?:5[06-8]|6[37])/], lengths: [12, 13, 14, 15, 16, 17, 18, 19] },
+];
+
+/**
+ * Detect card type from PAN using issuer patterns.
+ */
+export function detectCardType(pan: string): string | null {
+  const digits = pan.replace(/\s/g, '');
+  for (const cardType of CARD_TYPE_PATTERNS) {
+    for (const pattern of cardType.patterns) {
+      if (pattern.test(digits)) {
+        if (cardType.lengths.includes(digits.length)) {
+          return cardType.type;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Comprehensive card validation with type detection and Luhn check.
+ */
+export interface CardValidationResult {
+  valid: boolean;
+  cardType: string | null;
+  luhnValid: boolean;
+  plausibleIssuer: boolean;
+  lengthValid: boolean;
+  digitsOnly: boolean;
+  errors: string[];
+  suggestions: string[];
+}
+
+export function validateCardNumber(pan: string): CardValidationResult {
+  const digits = pan.replace(/\s/g, '');
+  const errors: string[] = [];
+  const suggestions: string[] = [];
+
+  // Check for non-digit characters (excluding spaces)
+  const hasInvalidChars = /[^\d\s]/.test(pan);
+  if (hasInvalidChars) {
+    errors.push('Card number contains invalid characters');
+  }
+
+  // Check length
+  const length = digits.length;
+  const lengthValid = length >= 12 && length <= 19;
+  if (!lengthValid) {
+    errors.push(`Card number length must be 12-19 digits (got ${length})`);
+  }
+
+  // Check if digits only (after removing spaces)
+  const digitsOnly = /^\d+$/.test(digits);
+  if (!digitsOnly && length > 0) {
+    errors.push('Card number should contain only digits');
+  }
+
+  // Detect card type
+  const cardType = detectCardType(pan);
+
+  // Luhn check
+  const luhnValidResult = luhnValid(pan);
+
+  // Plausible issuer check
+  const plausibleIssuer = plausibleIin(pan);
+
+  // Type-specific validation
+  if (cardType === 'AmericanExpress' && length !== 15) {
+    errors.push('American Express cards should have 15 digits');
+  }
+
+  if (!luhnValidResult && length >= 12) {
+    errors.push('Card number fails Luhn algorithm check');
+    suggestions.push('Check for typos in the card number');
+    suggestions.push('Try re-entering the card number');
+  }
+
+  const valid = errors.length === 0 && luhnValidResult;
+
+  return {
+    valid,
+    cardType,
+    luhnValid: luhnValidResult,
+    plausibleIssuer,
+    lengthValid,
+    digitsOnly,
+    errors,
+    suggestions,
+  };
+}
+
+export function getSupportedCardTypes(): { type: string; patterns: string[]; lengths: number[] }[] {
+  return CARD_TYPE_PATTERNS.map(t => ({
+    type: t.type,
+    patterns: t.patterns.map(p => p.toString()),
+    lengths: t.lengths,
+  }));
+}
+
+
+
 /** Plausible issuer prefix (Visa 4, Mastercard 51-55 / 2-series, Amex 34/37, Discover/UnionPay 6). */
 function plausibleIin(pan: string): boolean {
   if (!/^\d{13,19}$/.test(pan)) return false;

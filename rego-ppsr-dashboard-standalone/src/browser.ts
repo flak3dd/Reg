@@ -13,7 +13,13 @@ import { getFingerprintRotation, type FingerprintProfile } from './fingerprint.j
 // @ts-ignore
 chromium.use(StealthPlugin());
 
-// ─── Bright Data Proxy Pool ───────────────────────────────────────────────────
+
+// ─── IPRoyal Proxy Pool ──────────────────────────────────────────────────────────
+// Sticky-session rotating exit pool. Each endpoint is a host:port:user:pass
+// seed loaded from IPROYAL_ENDPOINTS (newline-separated). The pool round-robins
+// healthy endpoints per browser launch and marks an endpoint unhealthy after 3
+// consecutive launch failures. Endpoints share the same zone health file so the
+// dashboard /api/proxy/zones surface and checkout flows read one source of truth.
 
 interface ProxyZone {
   id: string;
@@ -37,13 +43,131 @@ const PROXY_ZONES: ProxyZone[] = [
   { id: 'web_unlocker', label: 'Web Unlocker', country: 'global', healthy: true, latency: 0, lastChecked: 0, failCount: 0 },
 ];
 
+// ─── IPRoyal sticky-session endpoint pool ─────────────────────────────────────
+// Seed format per endpoint: host:port:user:pass (whitespace/newline separated).
+// IPRoyal rotates the exit IP inside one endpoint per sticky session; multiple
+// endpoints give us multiple independent exits to round-robin across launches.
+interface IPRoyalEndpoint extends ProxyZone {
+  host: string;
+  port: string;
+  username: string;
+  password: string;
+}
+
+const IPROYAL_FAIL_THRESHOLD = 3;
+
+function parseIPROYALEndpoints(raw: string | undefined): IPRoyalEndpoint[] {
+  if (!raw) return [];
+  const out: IPRoyalEndpoint[] = [];
+  const seen = new Set<string>();
+  const seeds = raw.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
+  for (const seed of seeds) {
+    const parts = seed.split(':');
+    if (parts.length < 4) continue;
+    const [host, port, username, password] = parts;
+    if (!host || !port || !username || !password) continue;
+    const key = `${host}:${port}:${username}:${password}`;
+    if (seen.has(key)) continue; // dedupe identical exits — but keep distinct sticky sessions
+    seen.add(key);
+    out.push({
+      id: `iproyal_${out.length + 1}`,
+      label: `IPRoyal #${out.length + 1}`,
+      country: 'au', // sticky pool serves AU-aligned exits; geo bundle stays en-AU
+      host,
+      port,
+      username,
+      password,
+      healthy: true,
+      latency: 0,
+      lastChecked: 0,
+      failCount: 0,
+    });
+  }
+  return out;
+}
+
+let IPROYAL_ENDPOINTS: IPRoyalEndpoint[] = parseIPROYALEndpoints(process.env.IPROYAL_ENDPOINTS);
+
+/**
+ * Re-seed the IPRoyal pool from an explicit endpoint list (or from env when
+ * omitted). Exists for testability and for ops hot-reload after rotating
+ * credentials without a process restart.
+ * @internal
+ */
+export function reloadIPRoyalPool(raw?: string): IPRoyalEndpoint[] {
+  IPROYAL_ENDPOINTS = parseIPROYALEndpoints(raw ?? process.env.IPROYAL_ENDPOINTS);
+  iproyalRotationIndex = 0;
+  writeProxyHealth();
+  return getIPRoyalEndpoints();
+}
+
+export function getIPRoyalEndpoints(): IPRoyalEndpoint[] {
+  return IPROYAL_ENDPOINTS.map(e => ({ ...e }));
+}
+
+export function hasIPRoyalPool(): boolean {
+  return IPROYAL_ENDPOINTS.length > 0;
+}
+
+/** Number of seeded IPRoyal sticky endpoints (0 = pool disabled). */
+export function IPROYAL_POOL_SIZE(): number {
+  return IPROYAL_ENDPOINTS.length;
+}
+
+export function buildIPRoyalConfig(endpoint: IPRoyalEndpoint): { server: string; username: string; password: string } {
+  // IPRoyal sticky endpoints are HTTPS proxies on the customer port.
+  return {
+    server: `https://${endpoint.host}:${endpoint.port}`,
+    username: endpoint.username,
+    password: endpoint.password,
+  };
+}
+
+let iproyalRotationIndex = 0;
+
+/** Round-robin across healthy IPRoyal endpoints. Returns null when pool empty. */
+export function getNextHealthyIPRoyalEndpoint(): IPRoyalEndpoint | null {
+  if (IPROYAL_ENDPOINTS.length === 0) return null;
+  const healthy = IPROYAL_ENDPOINTS.filter(e => e.healthy);
+  if (healthy.length === 0) {
+    // All endpoints tripped — reset and retry so a transient outage doesn't
+    // kill the pool permanently (matches Bright Data pool behaviour).
+    IPROYAL_ENDPOINTS.forEach(e => { e.healthy = true; e.failCount = 0; });
+    return IPROYAL_ENDPOINTS[0];
+  }
+  const endpoint = healthy[iproyalRotationIndex % healthy.length];
+  iproyalRotationIndex++;
+  return endpoint;
+}
+
+export function markIPRoyalFailure(endpointId: string) {
+  const endpoint = IPROYAL_ENDPOINTS.find(e => e.id === endpointId);
+  if (!endpoint) return;
+  endpoint.failCount++;
+  if (endpoint.failCount >= IPROYAL_FAIL_THRESHOLD) {
+    endpoint.healthy = false;
+    console.log(`[IPROYAL] Endpoint ${endpoint.label} marked unhealthy after ${endpoint.failCount} failures`);
+  }
+  writeProxyHealth();
+}
+
+export function markIPRoyalSuccess(endpointId: string, latencyMs: number) {
+  const endpoint = IPROYAL_ENDPOINTS.find(e => e.id === endpointId);
+  if (!endpoint) return;
+  endpoint.healthy = true;
+  endpoint.failCount = 0;
+  endpoint.latency = latencyMs;
+  endpoint.lastChecked = Date.now();
+  writeProxyHealth();
+}
+
+export function findIPRoyalEndpoint(zoneId: string): IPRoyalEndpoint | null {
+  return IPROYAL_ENDPOINTS.find(e => e.id === zoneId) || null;
+}
+
 let zoneRotationIndex = 0;
 let proxyEnabled = false;
 let proxyHealthFile = '';
-
-try {
-  proxyHealthFile = path.join(process.cwd(), 'data', 'proxy_health.json');
-} catch { proxyHealthFile = ''; }
 
 export function setProxyEnabled(enabled: boolean) {
   proxyEnabled = enabled;
@@ -53,14 +177,27 @@ export function isProxyEnabled() {
   return proxyEnabled;
 }
 
+/** Snapshot of every pool endpoint (Bright Data zones + IPRoyal sticky exits). */
 export function getProxyZones(): ProxyZone[] {
-  return PROXY_ZONES.map(z => ({ ...z }));
+  const merged: ProxyZone[] = [...PROXY_ZONES];
+  for (const e of IPROYAL_ENDPOINTS) {
+    merged.push({
+      id: e.id,
+      label: e.label,
+      country: e.country,
+      healthy: e.healthy,
+      latency: e.latency,
+      lastChecked: e.lastChecked,
+      failCount: e.failCount,
+    });
+  }
+  return merged.map(z => ({ ...z }));
 }
 
 function writeProxyHealth() {
   if (!proxyHealthFile) return;
   try {
-    fs.writeFileSync(proxyHealthFile, JSON.stringify(PROXY_ZONES.map(z => ({
+    fs.writeFileSync(proxyHealthFile, JSON.stringify(getProxyZones().map(z => ({
       id: z.id, label: z.label, country: z.country,
       healthy: z.healthy, latency: z.latency,
       lastChecked: z.lastChecked, failCount: z.failCount
@@ -69,6 +206,9 @@ function writeProxyHealth() {
 }
 
 export function getProxyConfigForZone(zoneId: string): { server: string; username: string; password: string } | null {
+  // IPRoyal sticky endpoint ids resolve through the IPRoyal pool.
+  const royal = findIPRoyalEndpoint(zoneId);
+  if (royal) return buildIPRoyalConfig(royal);
   if (!BRIGHTDATA_USER || !BRIGHTDATA_PASS) return null;
   const zone = PROXY_ZONES.find(z => z.id === zoneId);
   if (!zone) return null;
@@ -96,6 +236,8 @@ export function getNextHealthyZone(): ProxyZone | null {
 }
 
 export function markZoneFailure(zoneId: string) {
+  // IPRoyal endpoints track their own health counters.
+  if (findIPRoyalEndpoint(zoneId)) { markIPRoyalFailure(zoneId); return; }
   const zone = PROXY_ZONES.find(z => z.id === zoneId);
   if (!zone) return;
   zone.failCount++;
@@ -107,6 +249,7 @@ export function markZoneFailure(zoneId: string) {
 }
 
 export function markZoneSuccess(zoneId: string, latencyMs: number) {
+  if (findIPRoyalEndpoint(zoneId)) { markIPRoyalSuccess(zoneId, latencyMs); return; }
   const zone = PROXY_ZONES.find(z => z.id === zoneId);
   if (!zone) return;
   zone.healthy = true;
@@ -118,8 +261,7 @@ export function markZoneSuccess(zoneId: string, latencyMs: number) {
 
 export async function checkProxyHealth(zoneId: string): Promise<{ healthy: boolean; latency: number; error?: string; geo?: any }> {
   const config = getProxyConfigForZone(zoneId);
-  if (!config) return { healthy: false, latency: 0, error: 'No Bright Data credentials configured' };
-  
+  if (!config) return { healthy: false, latency: 0, error: 'No credentials configured for proxy zone' };
   const start = Date.now();
   try {
     const browser = await chromium.launch({
@@ -136,19 +278,10 @@ export async function checkProxyHealth(zoneId: string): Promise<{ healthy: boole
       await browser.close().catch(() => {});
     }
     const latency = Date.now() - start;
-    
     let geo: any = {};
     try { geo = JSON.parse(content || '{}'); } catch {}
-    
-    const zone = PROXY_ZONES.find(z => z.id === zoneId);
-    if (zone) {
-      zone.healthy = true;
-      zone.failCount = 0;
-      zone.latency = latency;
-      zone.lastChecked = Date.now();
-      writeProxyHealth();
-    }
-    
+    // Mark the originating endpoint/zone healthy via markZoneSuccess (covers IPRoyal + BrightData).
+    markZoneSuccess(zoneId, latency);
     return { healthy: true, latency, geo };
   } catch (e: any) {
     const latency = Date.now() - start;
@@ -600,47 +733,51 @@ export async function launchStealthBrowser(opts: LaunchOptions = {}): Promise<{ 
   ];
 
   if (proxyEnabled && proxy !== false) {
+    // Try up to 3 candidate endpoints per launch: IPRoyal sticky pool first
+    // (if seeded), then Bright Data Web Unlocker zones. Each failed candidate
+    // is health-marked so the next launch skips it (3 strikes = unhealthy).
+    const candidates: { id: string; label: string; config: { server: string; username: string; password: string } }[] = [];
+
+    if (hasIPRoyalPool()) {
+      const seenRoyal = new Set<string>();
+      for (let i = 0; i < Math.min(2, IPROYAL_POOL_SIZE()); i++) {
+        const endpoint = getNextHealthyIPRoyalEndpoint();
+        if (!endpoint || seenRoyal.has(endpoint.id)) continue;
+        seenRoyal.add(endpoint.id);
+        candidates.push({ id: endpoint.id, label: endpoint.label, config: buildIPRoyalConfig(endpoint) });
+      }
+    }
+
     const zone = getNextHealthyZone();
     if (zone) {
-      const proxyConfig = getProxyConfigForZone(zone.id);
-      if (proxyConfig) {
-        console.log(`[PROXY] Using zone: ${zone.label} (${zone.country})`);
-        try {
-          const browser = await chromium.launch({
-            headless,
-            args: launchArgs,
-            proxy: { server: proxyConfig.server, username: proxyConfig.username, password: proxyConfig.password },
-          });
-          const context = await createStealthContext(browser, opts);
-          markZoneSuccess(zone.id, 0);
-          return { browser, context };
-        } catch (e: any) {
-          console.error(`[PROXY] Zone ${zone.label} failed: ${e.message}`);
-          markZoneFailure(zone.id);
-          // Failover to next healthy zone
-          const fallback = getNextHealthyZone();
-          if (fallback && fallback.id !== zone.id) {
-            const fbConfig = getProxyConfigForZone(fallback.id);
-            if (fbConfig) {
-              console.log(`[PROXY] Failing over to zone: ${fallback.label}`);
-              try {
-                const browser = await chromium.launch({
-                  headless,
-                  args: launchArgs,
-                  proxy: { server: fbConfig.server, username: fbConfig.username, password: fbConfig.password },
-                });
-                const context = await createStealthContext(browser, opts);
-                return { browser, context };
-              } catch (e2: any) {
-                console.error(`[PROXY] Fallback zone ${fallback.label} also failed: ${e2.message}`);
-                markZoneFailure(fallback.id);
-              }
-            }
-          }
-          // All proxy zones failed — fall through to direct connection
-          console.log('[PROXY] All zones failed, falling back to direct connection');
-        }
+      const zoneConfig = getProxyConfigForZone(zone.id);
+      if (zoneConfig) {
+        candidates.push({ id: zone.id, label: zone.label, config: zoneConfig });
       }
+    }
+
+    let lastError = '';
+    for (const candidate of candidates) {
+      console.log(`[PROXY] Using endpoint: ${candidate.label} (${candidate.id})`);
+      try {
+        const browser = await chromium.launch({
+          headless,
+          args: launchArgs,
+          proxy: candidate.config,
+        });
+        const context = await createStealthContext(browser, opts);
+        markZoneSuccess(candidate.id, 0);
+        return { browser, context };
+      } catch (e: any) {
+        lastError = e?.message || String(e);
+        console.error(`[PROXY] Endpoint ${candidate.label} failed: ${lastError}`);
+        markZoneFailure(candidate.id);
+      }
+    }
+
+    if (candidates.length > 0) {
+      // All proxy candidates failed — fall through to direct connection
+      console.log(`[PROXY] All proxy endpoints failed (${lastError}), falling back to direct connection`);
     }
   }
 

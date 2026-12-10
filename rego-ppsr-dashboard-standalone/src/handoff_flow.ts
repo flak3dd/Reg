@@ -202,12 +202,8 @@ function runProcess(cmd: string, args: string[], cwd: string, timeoutMs: number)
     let timedOut = false;
     let settled = false;
     let proc: ReturnType<typeof spawn>;
-    const env: Record<string, string | undefined> = { ...process.env };
-    // PPSR scripts live in the sibling ppsr/ directory; PYTHONPATH lets them
-    // resolve `from ppsr.run import ...` regardless of cwd.
-    if (cmd.includes('python')) env.PYTHONPATH = '/Users/adminuser/r';
     try {
-      proc = spawn(cmd, args, { cwd, shell: false, env });
+      proc = spawn(cmd, args, { cwd, shell: false });
     } catch (err: any) {
       resolve({ code: -1, stdout: '', stderr: err?.message || 'spawn failed', timedOut: false });
       return;
@@ -435,10 +431,9 @@ export function createHandoffFlowController(deps: HandoffDeps) {
 
   /** PPSR lane — spawn ppsr/run.py with --output-json (success:true = live). */
   const defaultCheckPpsrCard = async (card: HandoffCard): Promise<HandoffLaneResult> => {
-    const ppsrRunnerDir = path.resolve(deps.rootDir, '../ppsr');
     const res = await runProcess(
       deps.PYTHON,
-      [path.join(ppsrRunnerDir, 'run.py'), '--card', cardLine(card), '--output-json', '--headless'],
+      ['ppsr/run.py', '--card', cardLine(card), '--output-json', '--headless'],
       deps.rootDir,
       PPSR_TIMEOUT_MS
     );
