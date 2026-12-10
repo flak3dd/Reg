@@ -138,7 +138,9 @@ const wss = new WebSocketServer({ server });
 
 export { app, server, wss };
 
-const PORT = process.env.PORT || 3050;
+const PORT = Number(process.env.PORT) || 3050;
+const HOST = process.env.HOST || '0.0.0.0';
+// HOST binds the listener (set HOST=127.0.0.1 to keep the API off shared interfaces)
 
 // Paths to files and directories
 const DATA_DIR = path.join(rootDir, 'data');
@@ -2797,7 +2799,7 @@ if (isMain) {
       freePort(PORT);
       setTimeout(() => {
         server.close();
-        server.listen(PORT, () => {
+        server.listen(PORT, HOST, () => {
           console.log(`Backend API Server running at http://localhost:${PORT}`);
         });
       }, 1000);
@@ -2806,7 +2808,7 @@ if (isMain) {
     }
   });
 
-  server.listen(PORT, () => {
+  server.listen(PORT, HOST, () => {
     console.log(`Backend API Server running at http://localhost:${PORT}`);
   });
 }
