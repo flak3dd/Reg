@@ -32,6 +32,10 @@ import {
   generateRandomName,
   formatCardToPipe,
   capCardholderName,
+  luhnValid,
+  detectCardType,
+  validateCardNumber,
+  getSupportedCardTypes,
 } from './checkout_helpers.js';
 import { createPaymentFlowController } from './payment_flow.js';
 import { createHandoffFlowController } from './handoff_flow.js';
@@ -57,6 +61,18 @@ import {
 } from './checkout_bikefacts.js';
 import { enrichTransactionRecord } from './bin_lookup.js';
 import { getFingerprintRotation, type FingerprintProfile } from './fingerprint.js';
+import {
+  getProxyZones as getPoolProxyZones,
+  getIPRoyalEndpoints,
+  hasIPRoyalPool,
+  IPROYAL_POOL_SIZE,
+  buildIPRoyalConfig,
+  getNextHealthyIPRoyalEndpoint,
+  markIPRoyalFailure,
+  markIPRoyalSuccess,
+  reloadIPRoyalPool,
+  setProxyEnabled,
+} from './browser.js';
 export { sessions };
 
 const __filename = fileURLToPath(import.meta.url);
@@ -796,6 +812,69 @@ app.delete('/api/cards', (req, res) => {
   }
 });
 
+// ═══════════════════════════════════════════════════════════════
+// Smart Card Validation — real-time Luhn + type detection
+// ═══════════════════════════════════════════════════════════════
+
+/**
+ * POST /api/card-validate
+ * Validate a card number with comprehensive checks:
+ *   - Luhn algorithm validation
+ *   - Card type detection (Visa, Mastercard, Amex, etc.)
+ *   - Length validation
+ *   - Issuer prefix plausibility
+ */
+app.post('/api/card-validate', requireAuth, (req, res) => {
+  const { number } = req.body;
+  if (!number || typeof number !== 'string') {
+    return res.status(400).json({ error: 'Card number is required' });
+  }
+
+  const result = validateCardNumber(number);
+
+  return res.json({
+    valid: result.valid,
+    cardType: result.cardType,
+    luhnValid: result.luhnValid,
+    plausibleIssuer: result.plausibleIssuer,
+    lengthValid: result.lengthValid,
+    digitsOnly: result.digitsOnly,
+    length: number.replace(/\s/g, '').length,
+    errors: result.errors,
+    suggestions: result.suggestions,
+  });
+});
+
+/**
+ * POST /api/card-type
+ * Detect card type from PAN without full validation.
+ */
+app.post('/api/card-type', requireAuth, (req, res) => {
+  const { number } = req.body;
+  if (!number || typeof number !== 'string') {
+    return res.status(400).json({ error: 'Card number is required' });
+  }
+
+  const cardType = detectCardType(number);
+  const luhn = luhnValid(number);
+
+  return res.json({
+    cardType,
+    luhnValid: luhn,
+    detected: !!cardType,
+  });
+});
+
+/**
+ * GET /api/card-types
+ * List all supported card types and their patterns.
+ */
+app.get('/api/card-types', requireAuth, (_req, res) => {
+  return res.json({
+    cardTypes: getSupportedCardTypes(),
+  });
+});
+
 // Results queries — Database VIN logs show full PAN; CVV still stripped
 app.get('/api/results', (req, res) => {
   const rows = getCachedJson<any[]>(PPSR_RESULTS_JSON, []);
@@ -1045,6 +1124,10 @@ app.post('/api/checkout/load-cards', (req, res) => {
       return cardObj;
     });
   }).filter(Boolean);
+  // Mirror into the shared queue (bpoint/cards_queue.txt) that the BikeFacts /
+  // BoatFacts workers read, so a checkout Load Cards also feeds those workers
+  // and the "No cards in queue" dead-end can't happen after a successful load.
+  writeSharedCardsQueue(cleanCards);
   fs.writeFileSync(CARD_QUEUE_FILE, JSON.stringify(cleanCards));
   res.json({ success: true, count: cleanCards.length });
 });
@@ -1642,37 +1725,78 @@ app.get('/api/rego/history', (req, res) => {
 const PROXY_HEALTH_FILE = path.join(DATA_DIR, 'proxy_health.json');
 
 app.get('/api/proxy/zones', (req, res) => {
-  const zones = [
-    { id: 'au', label: 'Australia', country: 'au', healthy: true, latency: 0, lastChecked: 0, failCount: 0 },
-    { id: 'us', label: 'United States', country: 'us', healthy: true, latency: 0, lastChecked: 0, failCount: 0 },
-    { id: 'eu', label: 'Europe (DE)', country: 'de', healthy: true, latency: 0, lastChecked: 0, failCount: 0 },
-    { id: 'uk', label: 'United Kingdom', country: 'gb', healthy: true, latency: 0, lastChecked: 0, failCount: 0 },
-    { id: 'jp', label: 'Japan', country: 'jp', healthy: true, latency: 0, lastChecked: 0, failCount: 0 },
-  ];
-  // Merge with health file if it exists (cached by mtime)
+  // Live pool snapshot: Bright Data zones + IPRoyal sticky endpoints, already
+  // carrying in-memory health for the current process.
+  const zones = getPoolProxyZones();
+
+  // Merge persisted health (survives restarts) for endpoints not yet touched
+  // by this process lifetime.
   const saved = getCachedJson<any[]>(PROXY_HEALTH_FILE, []);
   saved.forEach((sz: any) => {
     const z = zones.find(z => z.id === sz.id);
-    if (z) { z.healthy = sz.healthy; z.latency = sz.latency; z.lastChecked = sz.lastChecked; z.failCount = sz.failCount; }
+    if (z && z.lastChecked === 0) {
+      z.healthy = sz.healthy;
+      z.latency = sz.latency;
+      z.lastChecked = sz.lastChecked;
+      z.failCount = sz.failCount;
+    }
   });
-  const configured = !!(process.env.BRIGHTDATA_USER && process.env.BRIGHTDATA_PASS);
-  res.json({ zones, configured, enabled: proxyEnabledState });
+
+  const brightDataConfigured = !!(process.env.BRIGHTDATA_USER && process.env.BRIGHTDATA_PASS);
+  res.json({
+    zones,
+    configured: brightDataConfigured || hasIPRoyalPool(),
+    brightDataConfigured,
+    iproyal: {
+      enabled: hasIPRoyalPool(),
+      poolSize: IPROYAL_POOL_SIZE(),
+      healthy: getIPRoyalEndpoints().filter(e => e.healthy).length,
+    },
+    enabled: proxyEnabledState,
+  });
 });
 
-let proxyEnabledState = false;
+// Disk is the single source of truth for proxy enablement: checkout.ts reads
+// this same file at session start, so the in-process state must mirror it or the
+// dashboard reports a value that the automation does not actually use.
+const PROXY_ENABLED_FILE = path.join(DATA_DIR, 'proxy_enabled.json');
+
+function readProxyEnabledFromDisk(): boolean {
+  try {
+    if (!fs.existsSync(PROXY_ENABLED_FILE)) return false;
+    return JSON.parse(fs.readFileSync(PROXY_ENABLED_FILE, 'utf-8')).enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+let proxyEnabledState = readProxyEnabledFromDisk();
+// Seed browser.ts so in-process launches (e.g. proxy health checks, any
+// launcher call made by this process) honour the persisted toggle, not just
+// subprocesses that re-read the file.
+setProxyEnabled(proxyEnabledState);
 
 app.post('/api/proxy/toggle', (req, res) => {
   proxyEnabledState = !!req.body.enabled;
   // Write config file for checkout.ts to read on startup
   try {
-    fs.writeFileSync(path.join(DATA_DIR, 'proxy_enabled.json'), JSON.stringify({ enabled: proxyEnabledState }));
+    fs.writeFileSync(PROXY_ENABLED_FILE, JSON.stringify({ enabled: proxyEnabledState }));
   } catch {}
+  setProxyEnabled(proxyEnabledState);
   res.json({ enabled: proxyEnabledState });
 });
 
 app.post('/api/proxy/test', async (req, res) => {
   const { zoneId } = req.body;
   if (!zoneId) return res.status(400).json({ error: 'zoneId required' });
+
+  // IPRoyal sticky endpoints use the shared pool health check (marks pool state).
+  const royalEndpoints = getIPRoyalEndpoints();
+  if (royalEndpoints.some(e => e.id === zoneId)) {
+    const { checkProxyHealth } = await import('./browser.js');
+    const result = await checkProxyHealth(zoneId);
+    return res.json({ ...result, zone: zoneId, pool: 'iproyal' });
+  }
 
   const BRIGHTDATA_HOST = process.env.BRIGHTDATA_HOST || 'brd.superproxy.io';
   const BRIGHTDATA_PORT = process.env.BRIGHTDATA_PORT || '33335';
@@ -1757,6 +1881,44 @@ app.post('/api/proxy/test', async (req, res) => {
     try { fs.writeFileSync(PROXY_HEALTH_FILE, JSON.stringify(healthData, null, 2)); } catch {}
 
     res.json({ healthy: false, latency, error: e.message, certValid: false });
+  }
+});
+
+// IPRoyal pool diagnostics — no credentials leaked, shape only.
+app.get('/api/proxy/pool', (_req, res) => {
+  const endpoints = getIPRoyalEndpoints();
+  res.json({
+    enabled: hasIPRoyalPool(),
+    poolSize: IPROYAL_POOL_SIZE(),
+    healthy: endpoints.filter(e => e.healthy).length,
+    failThreshold: 3,
+    endpoints: endpoints.map(e => ({
+      id: e.id,
+      label: e.label,
+      host: e.host,
+      port: e.port,
+      username: `${e.username.slice(0, 4)}…`, // mask — never leak full proxy user
+      healthy: e.healthy,
+      latency: e.latency,
+      lastChecked: e.lastChecked,
+      failCount: e.failCount,
+    })),
+  });
+});
+
+// Hot-reload the IPRoyal pool from a posted endpoint list (or re-read env).
+// Used by ops after credential rotation — no restart required.
+app.post('/api/proxy/pool/reload', (req, res) => {
+  const raw = req.body.raw || process.env.IPROYAL_ENDPOINTS || '';
+  try {
+    const refreshed = reloadIPRoyalPool(raw);
+    res.json({
+      ok: true,
+      poolSize: refreshed.length,
+      healthy: refreshed.filter(e => e.healthy).length,
+    });
+  } catch (e: any) {
+    res.status(400).json({ ok: false, error: e.message });
   }
 });
 
@@ -1871,7 +2033,7 @@ const PAYADVANTAGE_RESULTS_FILE = path.join(RESULTS_DIR, 'payadvantage', 'payadv
  */
 const SHARED_CARDS_QUEUE_FILE = path.join(rootDir, 'bpoint', 'cards_queue.txt');
 
-function writeSharedCardsQueue(cards: any[]) {
+function writeSharedCardsQueue(cards: any[]): number {
   const lines = ['# Shared Cards Queue', '# Format: name|number|mm|yy|cvv'];
   for (const item of cards) {
     // Each entry may be a card object, a single line, or free text holding multiple cards.
@@ -1899,8 +2061,13 @@ function writeSharedCardsQueue(cards: any[]) {
       if (!c || !c.card_number) continue;
       const holder = capCardholderName(c.cardholder_name || 'John Smith').replace(/\|/g, '/');
       const number = String(c.card_number).replace(/\s/g, '').replace(/\|/g, '');
+      // Reject anything the workers would refuse anyway (normalizeBikefactsCard
+      // needs a 13-19 digit PAN and a valid 2-digit month/year) so a "success"
+      // response can never hide cards that were silently dropped.
+      if (!/^\d{13,19}$/.test(number)) continue;
       const mm = String(c.expiry_month).padStart(2, '0');
       const yy = String(c.expiry_year).slice(-2);
+      if (!/^(0[1-9]|1[0-2])$/.test(mm) || !/^\d{2}$/.test(yy)) continue;
       const cvv = String(c.cvv || '');
       lines.push(`${holder}|${number}|${mm}|${yy}|${cvv}`);
     }
@@ -1908,6 +2075,7 @@ function writeSharedCardsQueue(cards: any[]) {
   const dir = path.dirname(SHARED_CARDS_QUEUE_FILE);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(SHARED_CARDS_QUEUE_FILE, lines.join('\n') + '\n');
+  return lines.length - 2;
 }
 
 app.get('/api/health/payadvantage', (_req, res) => {
@@ -2791,8 +2959,14 @@ app.post('/api/bikefacts/load-cards', (req, res) => {
       error: 'BikeFacts base URL missing. Set BIKEFACTS_BASE_URL.',
     });
   }
-  writeSharedCardsQueue(cards);
-  res.json({ success: true, count: cards.length, message: `${cards.length} BikeFacts cards queued` });
+  const written = writeSharedCardsQueue(cards);
+  if (written === 0) {
+    return res.status(400).json({
+      success: false,
+      error: 'No valid cards found — each card needs a 13-19 digit number and a valid MM/YY expiry.',
+    });
+  }
+  res.json({ success: true, count: written, message: `${written} BikeFacts cards queued` });
 });
 
 
@@ -2927,8 +3101,14 @@ app.post('/api/boatfacts/load-cards', (req, res) => {
       error: 'BoatFacts base URL missing. Set BIKEFACTS_BASE_URL.',
     });
   }
-  writeSharedCardsQueue(cards);
-  res.json({ success: true, count: cards.length, message: `${cards.length} BoatFacts cards queued` });
+  const written = writeSharedCardsQueue(cards);
+  if (written === 0) {
+    return res.status(400).json({
+      success: false,
+      error: 'No valid cards found — each card needs a 13-19 digit number and a valid MM/YY expiry.',
+    });
+  }
+  res.json({ success: true, count: written, message: `${written} BoatFacts cards queued` });
 });
 
 // =============================================================================
