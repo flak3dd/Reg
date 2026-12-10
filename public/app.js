@@ -565,9 +565,18 @@ document.addEventListener('DOMContentLoaded', () => {
             (icon === '❌' || icon === '🛑' || icon === '🚫' || message.toLowerCase().includes('failed') || message.toLowerCase().includes('error')) ? 'error' : 'info';
         el.dataset.severity = severity;
 
-        el.textContent = icon;
+        const iconEl = document.createElement('span');
+        iconEl.className = 'toast-icon';
+        iconEl.textContent = icon;
+        el.appendChild(iconEl);
+
+        // Message is set as text, never parsed as HTML. Server-derived
+        // strings (error text, VINs, log lines) flow through here.
+        const msgEl = document.createElement('span');
+        msgEl.textContent = message;
+        el.appendChild(msgEl);
+
         container.appendChild(el);
-        el.insertAdjacentHTML('beforeend', `<span style="display:inline">${message}</span>`);
 
         el.setAttribute('role', 'status');
         el.setAttribute('aria-live', 'polite');
@@ -591,6 +600,113 @@ document.addEventListener('DOMContentLoaded', () => {
         );
     }
 
+    // ── Modal System ──
+    // Replaces native confirm(). Resolves true/false, traps focus,
+    // restores focus on close, and closes on Escape/overlay click.
+    const modalOverlay = document.getElementById('modal-overlay');
+    const modalEl = document.getElementById('modal');
+    const modalIcon = document.getElementById('modal-icon');
+    const modalTitle = document.getElementById('modal-title');
+    const modalBody = document.getElementById('modal-body');
+    const modalCancel = document.getElementById('modal-cancel');
+    const modalConfirm = document.getElementById('modal-confirm');
+
+    let modalResolve = null;
+    let modalLastFocus = null;
+    const modalToneIcons = { info: 'ℹ️', warn: '⚠️', critical: '🛑' };
+
+    function closeModal(result) {
+        if (!modalOverlay || modalOverlay.hidden) return;
+        modalOverlay.classList.remove('is-open');
+        const finish = () => {
+            modalOverlay.hidden = true;
+            if (modalLastFocus && typeof modalLastFocus.focus === 'function') {
+                modalLastFocus.focus();
+            }
+            modalLastFocus = null;
+        };
+        // Let the fade-out transition run, unless motion is reduced.
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced) finish();
+        else setTimeout(finish, 160);
+
+        const resolve = modalResolve;
+        modalResolve = null;
+        if (resolve) resolve(result);
+    }
+
+    function openModal({ title = 'Confirm', body = '', tone = 'info', confirmLabel = 'Confirm', cancelLabel = 'Cancel', showCancel = true } = {}) {
+        if (!modalOverlay) return Promise.resolve(window.confirm(body || title));
+
+        modalLastFocus = document.activeElement;
+        modalTitle.textContent = title;
+        modalBody.textContent = body;
+        modalIcon.textContent = modalToneIcons[tone] || modalToneIcons.info;
+        modalEl.dataset.tone = tone;
+        modalConfirm.textContent = confirmLabel;
+        modalConfirm.className = tone === 'critical' ? 'btn btn-danger' : 'btn btn-primary';
+        modalCancel.textContent = cancelLabel;
+        modalCancel.hidden = !showCancel;
+
+        modalOverlay.hidden = false;
+        // Force a reflow so the transition from opacity 0 is visible.
+        void modalOverlay.offsetWidth;
+        modalOverlay.classList.add('is-open');
+        haptic();
+        modalConfirm.focus();
+
+        return new Promise(resolve => { modalResolve = resolve; });
+    }
+
+    // Promise-resolving confirm for destructive actions.
+    function confirmAction(opts) { return openModal(opts); }
+
+    if (modalConfirm) modalConfirm.addEventListener('click', () => closeModal(true));
+    if (modalCancel) modalCancel.addEventListener('click', () => closeModal(false));
+    if (modalOverlay) {
+        modalOverlay.addEventListener('click', (e) => {
+            if (e.target === modalOverlay) closeModal(false);
+        });
+    }
+
+    // Focus trap + Escape, scoped to the modal so it takes priority
+    // over the global Escape-navigates-home handler.
+    document.addEventListener('keydown', (e) => {
+        if (!modalOverlay || modalOverlay.hidden) return;
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            closeModal(false);
+            return;
+        }
+        if (e.key !== 'Tab') return;
+        const focusables = modalEl.querySelectorAll(
+            'button:not([hidden]):not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        );
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+        }
+    }, true);
+
+    // ── Empty state builder ──
+    // One consistent "nothing here yet" panel, replacing bare
+    // table-empty strings so every module reads the same.
+    function emptyStateHtml({ icon = '📭', message = 'Nothing here yet.', hint = '', retryLabel = '', retryId = '' } = {}) {
+        return `<div class="empty-state">
+            <div class="empty-state-icon" aria-hidden="true">${esc(icon)}</div>
+            <div class="empty-state-msg">${esc(message)}</div>
+            ${hint ? `<div class="empty-state-hint">${esc(hint)}</div>` : ''}
+            ${retryLabel && retryId ? `<button type="button" class="btn btn-secondary" data-empty-retry="${esc(retryId)}">${esc(retryLabel)}</button>` : ''}
+        </div>`;
+    }
+
     // ── Navigation System ──
     const hubPortal = document.getElementById('hub-portal');
     const moduleViews = document.querySelectorAll('.module-view');
@@ -600,15 +716,76 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let syslogsInterval = null;
 
+    // ── Poll Manager ──
+    // Ownership map: each polling loop is bound to the ONE module that
+    // renders its data. Registered loops are stopped on navigate-away and
+    // suspended while the tab is hidden, so background modules no longer
+    // keep hitting the API after the operator leaves them.
+    const pollRegistry = new Map(); // id -> { timer, fn, ms, owner }
+
+    function registerPoll(id, fn, ms, owner) {
+        if (pollRegistry.has(id)) return pollRegistry.get(id);
+        const entry = { timer: null, fn, ms, owner, interval: null };
+        pollRegistry.set(id, entry);
+        return entry;
+    }
+
+    function startPoll(id) {
+        const e = pollRegistry.get(id);
+        if (!e || e.timer) return;
+        e.timer = setInterval(e.fn, e.ms);
+    }
+
+    function stopPoll(id) {
+        const e = pollRegistry.get(id);
+        if (!e || !e.timer) return;
+        clearInterval(e.timer);
+        e.timer = null;
+    }
+
+    function stopPollsNotOwnedBy(target) {
+        pollRegistry.forEach((e, id) => {
+            if (e.owner !== target) stopPoll(id);
+        });
+        // Legacy handle kept for the syslogs terminal.
+        if (target !== 'mod-syslogs' && syslogsInterval) {
+            clearInterval(syslogsInterval);
+            syslogsInterval = null;
+        }
+    }
+
+    // Suspend every poll while the operator is on another tab, resume the
+    // ones owned by the current module when they come back.
+    let currentView = 'home';
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            pollRegistry.forEach((_e, id) => stopPoll(id));
+            if (syslogsInterval) { clearInterval(syslogsInterval); syslogsInterval = null; }
+        } else if (currentView === 'mod-syslogs') {
+            fetchSyslogs();
+            if (!syslogsInterval) syslogsInterval = setInterval(fetchSyslogs, 3000);
+        } else {
+            pollRegistry.forEach((e, id) => { if (e.owner === currentView) startPoll(id); });
+        }
+    });
+
     function navigateTo(target) {
         haptic();
+        currentView = target;
+        stopPollsNotOwnedBy(target);
 
         // Update dock — the consolidated Payments button covers the whole
         // Batch / Checkout / Pay Advantage tab group.
-        dockBtns.forEach(b => b.classList.remove('active'));
+        dockBtns.forEach(b => {
+            b.classList.remove('active');
+            b.removeAttribute('aria-current');
+        });
         const dockTarget = (target === 'mod-checkout' || target === 'mod-top-checkouts') ? 'mod-batch' : target;
         const activeBtn = document.querySelector(`.dock-btn[data-target="${dockTarget}"]`);
-        if (activeBtn) activeBtn.classList.add('active');
+        if (activeBtn) {
+            activeBtn.classList.add('active');
+            activeBtn.setAttribute('aria-current', 'page');
+        }
 
         // Manage syslogs live terminal polling
         if (target === 'mod-syslogs') {
@@ -642,16 +819,18 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // Payments tab group (Batch / Checkout / Pay Advantage) — keep the
-        // shared tab strips in the three module headers in sync.
-        document.querySelectorAll('.cardops-tab').forEach(btn => {
+        // shared tab strips in the three module headers in sync. Styling is
+        // driven by aria-selected in ui.css, so no inline style writes here.
+        document.querySelectorAll('.tab-item').forEach(btn => {
             const isActive = btn.dataset.coopTab === target;
-            btn.classList.toggle('active', isActive);
-            btn.style.background = isActive ? 'rgba(255,255,255,0.06)' : 'transparent';
-            btn.style.borderColor = isActive ? 'var(--glass-border)' : 'transparent';
-            btn.style.color = isActive ? 'var(--text-primary)' : 'var(--text-muted)';
+            btn.classList.toggle('is-active', isActive);
+            btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+            btn.tabIndex = isActive ? 0 : -1;
         });
 
         // Load data only for the visible module (avoid polling everything from the hub).
+        // Each block does one immediate fetch, then re-arms its loop so a
+        // module picked up mid-run resumes live updates.
         if (target === 'mod-checkout') {
             pollCheckout();
             refreshCheckoutCardQueue();
@@ -659,6 +838,8 @@ document.addEventListener('DOMContentLoaded', () => {
             fetchVault();
             fetchPpsrQueue();
             if (typeof pollHandoff === 'function') pollHandoff();
+            startPoll('checkout');
+            startPoll('handoff');
         }
         if (target === 'mod-rego') {
             pollRego();
@@ -667,10 +848,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (target === 'mod-bikefacts') {
             pollBikefacts();
             loadBikefactsCardQueue();
+            startPoll('bikefacts');
         }
         if (target === 'mod-boatfacts') {
             pollBoatfacts();
             loadBoatfactsCardQueue();
+            startPoll('boatfacts');
         }
         if (target === 'mod-batch') {
             fetchCards();
@@ -713,7 +896,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // Payments tab group — tab buttons switch between the grouped modules
-    document.querySelectorAll('.cardops-tab').forEach(btn => {
+    document.querySelectorAll('.tab-item').forEach(btn => {
         btn.addEventListener('click', () => {
             haptic();
             navigateTo(btn.dataset.coopTab);
@@ -756,7 +939,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const li = document.createElement('li');
                 const fullNum = card.card_number || card.number || '';
                 const display = fullNum || '—';
-                li.innerHTML = `<span class="card-num" style="font-family:monospace;font-size:0.78rem;letter-spacing:0.3px;">${display}</span><span class="card-exp">${card.expiry_month}/${card.expiry_year}</span>${card.cvv ? `<span class="card-tag" style="color:var(--text-muted);font-size:0.7rem;">${card.cvv}</span>` : ''}<span class="card-tag">#${i+1}</span>`;
+                li.innerHTML = `<span class="card-num" style="font-family:monospace;font-size:0.78rem;letter-spacing:0.3px;">${esc(display)}</span><span class="card-exp">${esc(card.expiry_month)}/${esc(card.expiry_year)}</span>${card.cvv ? `<span class="card-tag" style="color:var(--text-muted);font-size:0.7rem;">${card.cvv}</span>` : ''}<span class="card-tag">#${i+1}</span>`;
                 li.addEventListener('click', () => {
                     haptic();
                     navigator.clipboard.writeText(`${fullNum}|${card.expiry_month}|${card.expiry_year}|${card.cvv||''}`).catch(() => {});
@@ -851,7 +1034,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (row.stolen === false) flags.push('<span class="text-emerald">Clean</span>');
                 if (row.written_off === true) flags.push('<span class="text-rose">W/O</span>');
                 if (row.written_off === false) flags.push('<span class="text-emerald">OK</span>');
-                const screenshotLink = row.screenshot ? `<a href="/screenshots/${row.screenshot}" target="_blank" style="text-decoration:none;font-size:1.1rem;display:inline-block;padding:0 5px;" title="View Screenshot">📸</a>` : '—';
+                const screenshotLink = row.screenshot ? `<a href="/screenshots/${encodeURIComponent(row.screenshot)}" target="_blank" style="text-decoration:none;font-size:1.1rem;display:inline-block;padding:0 5px;" title="View Screenshot">📸</a>` : '—';
                 
                 let timeStr = '—';
                 const rawTs = row.timestamp ?? row.date ?? row.created_at ?? row.time ?? row.transaction_date;
@@ -879,7 +1062,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 const recheckBtn = buildVinRecheckButton(row);
-tr.innerHTML = `<td class="code">${row.vin}</td><td><span class="${badgeClass}">${badgeText}</span></td><td class="text-muted" style="font-size:0.8rem;white-space:nowrap;"><span style="color:var(--text-primary);font-weight:500;">${timeStr}</span></td><td class="code" style="font-size:0.75rem;">${cardDisplay}</td><td style="text-align:center;white-space:nowrap;">${cvvDisplay}</td><td>${interests}</td><td>${flags.join(', ') || '—'}</td><td class="text-secondary" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${row.error||''}">${row.error||'—'}</td><td style="text-align:center;">${screenshotLink}</td><td style="text-align:center;white-space:nowrap;">${recheckBtn || '—'}</td>`;
+tr.innerHTML = `<td class="code">${esc(row.vin)}</td><td><span class="${badgeClass}">${esc(badgeText)}</span></td><td class="text-muted" style="font-size:0.8rem;white-space:nowrap;"><span style="color:var(--text-primary);font-weight:500;">${esc(timeStr)}</span></td><td class="code" style="font-size:0.75rem;">${cardDisplay}</td><td style="text-align:center;white-space:nowrap;">${cvvDisplay}</td><td>${interests}</td><td>${flags.join(', ') || '—'}</td><td class="text-secondary" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(row.error||'')}">${row.error?esc(row.error):'—'}</td><td style="text-align:center;">${screenshotLink}</td><td style="text-align:center;white-space:nowrap;">${recheckBtn || '—'}</td>`;
                 historyTableBody.appendChild(tr);
             });
         } catch (e) {
@@ -927,7 +1110,7 @@ tr.innerHTML = `<td class="code">${row.vin}</td><td><span class="${badgeClass}">
                     badgeText = (row.status || 'FOUND').toUpperCase();
                 }
 
-                tr.innerHTML = `<td class="text-muted" style="font-size:0.8rem;">${timeStr}</td><td class="code" style="color:#2ecc71;font-weight:bold;">${row.plate}</td><td><span class="${badgeClass}">${badgeText}</span></td>`;
+                tr.innerHTML = `<td class="text-muted" style="font-size:0.8rem;">${esc(timeStr)}</td><td class="code" style="color:#2ecc71;font-weight:bold;">${esc(row.plate)}</td><td><span class="${badgeClass}">${esc(badgeText)}</span></td>`;
                 plateHistoryTableBody.appendChild(tr);
             });
         } catch (e) {
@@ -942,6 +1125,17 @@ tr.innerHTML = `<td class="code">${row.vin}</td><td><span class="${badgeClass}">
             .replace(/"/g, '&quot;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;');
+    }
+
+    // Canonical escaper for ALL dynamic HTML interpolation. escAttr
+    // stays for backwards compat; new code uses esc() everywhere.
+    function esc(v) {
+        return String(v ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     function hasFullCardDetails(r) {
@@ -1085,7 +1279,7 @@ function buildCheckoutRetestButton(r) {
                 const cvvDisplay = row.card_cvv ? `<span class="code" style="font-size:0.8rem;letter-spacing:1px;">${escAttr(row.card_cvv)}</span>` : '—';
                 const screenshotLink = row.screenshot ? `<a href="/screenshots/wa_checkout/${row.screenshot}" target="_blank" style="text-decoration:none;font-size:1.1rem;display:inline-block;padding:0 5px;" title="View Screenshot">📸</a>` : '—';
                 const retestBtn = buildCheckoutRetestButton(row);
-                tr.innerHTML = `<td class="code">${row.plate || '—'}</td><td>${badge}</td><td class="text-muted" style="font-size:0.8rem;white-space:nowrap;"><span style="color:var(--text-primary);font-weight:500;">${timeStr}</span></td><td>${cardAndBinHtml}</td><td style="text-align:center;white-space:nowrap;">${cvvDisplay}</td><td class="text-secondary" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(row.outcome_reason||'')}">${row.outcome_reason||'—'}</td><td style="text-align:center;">${screenshotLink}</td><td style="white-space:nowrap; text-align:center;">${retestBtn || '—'}</td>`;
+                tr.innerHTML = `<td class="code">${esc(row.plate || '—')}</td><td>${badge}</td><td class="text-muted" style="font-size:0.8rem;white-space:nowrap;"><span style="color:var(--text-primary);font-weight:500;">${esc(timeStr)}</span></td><td>${cardAndBinHtml}</td><td style="text-align:center;white-space:nowrap;">${cvvDisplay}</td><td class="text-secondary" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(row.outcome_reason||'')}">${row.outcome_reason||'—'}</td><td style="text-align:center;">${screenshotLink}</td><td style="white-space:nowrap; text-align:center;">${retestBtn || '—'}</td>`;
                 checkoutHistoryTableBody.appendChild(tr);
             });
             bindCheckoutRetestButtons(checkoutHistoryTableBody);
@@ -1126,7 +1320,7 @@ function buildCheckoutRetestButton(r) {
                     pa.fail_code ? `fail ${pa.fail_code}` : null,
                     pa.cvn_check ? `cvn ${pa.cvn_check}` : null,
                 ].filter(Boolean).join(' · ') || '—';
-                tr.innerHTML = `<td>${badge}</td><td class="text-muted" style="font-size:0.8rem;white-space:nowrap;"><span style="color:var(--text-primary);font-weight:500;">${timeStr}</span></td><td>${cardAndBinHtml}</td><td class="code" style="font-size:0.78rem;">${mode}</td><td class="text-secondary" style="font-size:0.78rem;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${details}">${details}</td><td class="code" style="font-size:0.7rem;color:var(--text-muted);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${paBits}">${paBits}</td><td class="text-muted" style="font-size:0.78rem;">${r.duration || '—'}</td>`;
+                tr.innerHTML = `<td>${badge}</td><td class="text-muted" style="font-size:0.8rem;white-space:nowrap;"><span style="color:var(--text-primary);font-weight:500;">${esc(timeStr)}</span></td><td>${cardAndBinHtml}</td><td class="code" style="font-size:0.78rem;">${esc(mode)}</td><td class="text-secondary" style="font-size:0.78rem;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(details)}">${esc(details)}</td><td class="code" style="font-size:0.7rem;color:var(--text-muted);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(paBits)}">${esc(paBits)}</td><td class="text-muted" style="font-size:0.78rem;">${esc(r.duration) || '—'}</td>`;
                 payadvHistoryTableBody.appendChild(tr);
             });
         } catch (e) {
@@ -1175,7 +1369,12 @@ function buildCheckoutRetestButton(r) {
 
     if (btnClearHistory) {
         btnClearHistory.addEventListener('click', async () => {
-            if (!confirm('Clear all search history?')) return;
+            if (!await confirmAction({
+                title: 'Clear Search History',
+                body: 'Clear all search history? This cannot be undone.',
+                tone: 'warn',
+                confirmLabel: 'Clear history'
+            })) return;
             hapticHeavy();
             try {
                 await fetch('/api/results/clear', { method: 'POST' });
@@ -1187,9 +1386,14 @@ function buildCheckoutRetestButton(r) {
 
     const btnExportLiveCards = document.getElementById('btn-export-live-cards');
     if (btnExportLiveCards) {
-        btnExportLiveCards.addEventListener('click', () => {
+        btnExportLiveCards.addEventListener('click', async () => {
             haptic();
-            if (!confirm('Export full live card details (PAN+CVV) to a download? This requires explicit confirmation.')) return;
+            if (!await confirmAction({
+                title: 'Export Full Card Details',
+                body: 'Export full live card details (PAN + CVV) to a download? This is sensitive data and requires explicit confirmation.',
+                tone: 'critical',
+                confirmLabel: 'Export PAN + CVV'
+            })) return;
             window.location.href = '/api/results/export-live?confirm=1';
         });
     }
@@ -1276,7 +1480,7 @@ function buildCheckoutRetestButton(r) {
             }
             if (statusDot) statusDot.style.background = '#f59e0b';
             if (statusText) statusText.textContent = 'PPSR: Routine Maintenance (Offline)';
-            if (alertBanner) alertBanner.style.display = 'block';
+            if (alertBanner) alertBanner.hidden = false;
         } else {
             if (statusBadge) {
                 statusBadge.style.background = 'rgba(16, 185, 129, 0.1)';
@@ -1284,7 +1488,7 @@ function buildCheckoutRetestButton(r) {
             }
             if (statusDot) statusDot.style.background = '#10b981';
             if (statusText) statusText.textContent = 'PPSR Portal: Online';
-            if (alertBanner) alertBanner.style.display = 'none';
+            if (alertBanner) alertBanner.hidden = true;
         }
         return isMaintenance;
     }
@@ -1313,7 +1517,7 @@ function buildCheckoutRetestButton(r) {
             const tr = document.createElement('tr');
             tr.id = `queue-row-${i}`;
             const fullNum = item.card_number || '';
-            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${fullNum} | ${item.expiry_month}/${item.expiry_year}</td><td class="code" id="queue-vin-${i}">${item.vin || '<em class="text-muted">Auto</em>'}</td><td id="queue-status-${i}"><span class="badge">PENDING</span></td><td id="queue-details-${i}" class="text-muted">Queued</td><td id="queue-screenshot-${i}" style="text-align:center;">—</td>`;
+            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${esc(fullNum)} | ${esc(item.expiry_month)}/${esc(item.expiry_year)}</td><td class="code" id="queue-vin-${i}">${item.vin ? esc(item.vin) : '<em class="text-muted">Auto</em>'}</td><td id="queue-status-${i}"><span class="badge">PENDING</span></td><td id="queue-details-${i}" class="text-muted">Queued</td><td id="queue-screenshot-${i}" style="text-align:center;">—</td>`;
             batchQueueBody.appendChild(tr);
         });
 
@@ -1372,11 +1576,11 @@ function buildCheckoutRetestButton(r) {
                         let s = c > 0 ? `🚨 ${c} interest(s)` : '✅ Clean';
                         if (data.stolen) s += ' | Stolen';
                         if (data.written_off) s += ' | W/O';
-                        if (detailsCell) detailsCell.innerHTML = `<strong>${s}</strong>`;
+                        if (detailsCell) detailsCell.innerHTML = `<strong>${esc(s)}</strong>`;
                         success++;
                         if (data.screenshot) {
                             const sc = document.getElementById(`queue-screenshot-${i}`);
-                            if (sc) sc.innerHTML = `<a href="/screenshots/${data.screenshot}" target="_blank" style="text-decoration:none;font-size:1.1rem;" title="View Screenshot">📸</a>`;
+                            if (sc) sc.innerHTML = `<a href="/screenshots/${encodeURIComponent(data.screenshot)}" target="_blank" style="text-decoration:none;font-size:1.1rem;" title="View Screenshot">📸</a>`;
                         }
                     } else {
                         const errStr = data.error || 'Unknown';
@@ -1404,7 +1608,7 @@ function buildCheckoutRetestButton(r) {
 
                         if (data.screenshot) {
                             const sc = document.getElementById(`queue-screenshot-${i}`);
-                            if (sc) sc.innerHTML = `<a href="/screenshots/${data.screenshot}" target="_blank" style="text-decoration:none;font-size:1.1rem;" title="View Screenshot">📸</a>`;
+                            if (sc) sc.innerHTML = `<a href="/screenshots/${encodeURIComponent(data.screenshot)}" target="_blank" style="text-decoration:none;font-size:1.1rem;" title="View Screenshot">📸</a>`;
                         }
                     }
                 } catch (e) {
@@ -1657,7 +1861,7 @@ function buildCheckoutRetestButton(r) {
     const stepVaultDesc = document.getElementById('step-vault-desc');
 
     let regoQueueVisible = false;
-    let regoPoll = null;
+    registerPoll('rego', () => pollRego(), 1500, 'mod-rego');
 
     // Multi-View Tab Switching for Plate Lookup
     const regoTabBtns = document.querySelectorAll('.rego-tab-btn');
@@ -1747,7 +1951,7 @@ function buildCheckoutRetestButton(r) {
                 if (regoStatusBadgeText) regoStatusBadgeText.textContent = 'Running';
                 if (btnRegoStart) btnRegoStart.disabled = true;
                 if (btnRegoStop) btnRegoStop.disabled = false;
-                if (!regoPoll) regoPoll = setInterval(pollRego, 1500);
+                startPoll('rego');
             } else {
                 if (regoStatusText) {
                     regoStatusText.textContent = 'Idle';
@@ -1759,7 +1963,7 @@ function buildCheckoutRetestButton(r) {
                 if (regoStatusBadgeText) regoStatusBadgeText.textContent = 'Idle';
                 if (btnRegoStart) btnRegoStart.disabled = false;
                 if (btnRegoStop) btnRegoStop.disabled = true;
-                if (regoPoll) { clearInterval(regoPoll); regoPoll = null; }
+                stopPoll('rego');
             }
 
             // Stat pills
@@ -1917,7 +2121,7 @@ function buildCheckoutRetestButton(r) {
                         else if (sh === 'Checked') sh = '<span style="color:var(--text-muted);">Checked</span>';
                         const checkedStr = w.checked ? `<span style="font-size:0.75rem;color:var(--text-muted);">#${w.checked}</span>` : '';
                         const tr = document.createElement('tr');
-                        tr.innerHTML = `<td style="font-weight:600;color:var(--text-muted);">W${i}</td><td class="code">${w.plate} ${checkedStr}</td><td>${sh}</td><td>${sh.includes('HIT') ? '✅' : sh === 'Error' ? '❌' : isRunning ? '⚡' : '…'}</td>`;
+                        tr.innerHTML = `<td style="font-weight:600;color:var(--text-muted);">W${i}</td><td class="code">${esc(w.plate)} ${esc(checkedStr)}</td><td>${esc(sh)}</td><td>${sh.includes('HIT') ? '✅' : sh === 'Error' ? '❌' : isRunning ? '⚡' : '…'}</td>`;
                         regoWorkersBody.appendChild(tr);
                     }
                 }
@@ -1947,7 +2151,7 @@ function buildCheckoutRetestButton(r) {
                             <button type="button" class="btn btn-secondary btn-hit-to-checkout" data-plate="${escAttr(platePart)}" style="padding:2px 8px; font-size:0.72rem;">💳 Checkout</button>
                         </div>`;
                     }
-                    tr.innerHTML = `<td style="color:var(--text-primary);font-size:0.82rem;padding:8px 12px;">${displayStr}</td>`;
+                    tr.innerHTML = `<td style="color:var(--text-primary);font-size:0.82rem;padding:8px 12px;">${esc(displayStr)}</td>`;
                     regoHitsBody.appendChild(tr);
                 });
                 regoHitsBody.querySelectorAll('.btn-hit-to-checkout').forEach(btn => {
@@ -2035,7 +2239,7 @@ function buildCheckoutRetestButton(r) {
             try {
                 const res = await fetch('/api/rego/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start_plate: startPlate || null, num_workers: numWorkers }) });
                 if (!res.ok) { const e = await res.json(); showToast('Error: ' + (e.error || 'Start failed'), '❌'); return; }
-                if (!regoPoll) regoPoll = setInterval(pollRego, 1500);
+                startPoll('rego');
                 pollRego();
                 fetchRegoLogs();
                 showToast('Worker pool started', '🚀', 2500);
@@ -2049,7 +2253,7 @@ function buildCheckoutRetestButton(r) {
             const res = await fetch('/api/rego/stop', { method: 'POST' });
             if (res.ok) {
                 setTimeout(() => {
-                    if (regoPoll) { clearInterval(regoPoll); regoPoll = null; }
+                    stopPoll('rego');
                     pollRego();
                 }, 800);
                 showToast('Worker pool stopped', '🛑', 2500);
@@ -2256,7 +2460,12 @@ function buildCheckoutRetestButton(r) {
     if (btnRegoClearHits) {
         btnRegoClearHits.addEventListener('click', async () => {
             haptic();
-            if (!confirm('Clear the live plate queue? Plate history (success/no-pay) is kept.')) return;
+            if (!await confirmAction({
+                title: 'Clear Plate Queue',
+                body: 'Clear the live plate queue? Plate history (success / no-pay) is kept.',
+                tone: 'warn',
+                confirmLabel: 'Clear queue'
+            })) return;
             try {
                 const res = await fetch('/api/plates/clear', {
                     method: 'POST',
@@ -2300,7 +2509,7 @@ function buildCheckoutRetestButton(r) {
     const checkoutTermInput = document.getElementById('checkout-term-input');
     const checkoutResultsBody = document.getElementById('checkout-results-body');
     const checkoutLogsBody = document.getElementById('checkout-logs-body');
-    let checkoutPoll = null;
+    registerPoll('checkout', () => pollCheckout(), 2500, 'mod-checkout');
 
     let lastCheckoutStatusKey = '';
     async function pollCheckout() {
@@ -2310,11 +2519,11 @@ function buildCheckoutRetestButton(r) {
             if (d.is_running) {
                 if (btnCheckoutStart) btnCheckoutStart.disabled = true;
                 if (btnCheckoutStop) btnCheckoutStop.disabled = false;
-                if (!checkoutPoll) checkoutPoll = setInterval(pollCheckout, 2500);
+                startPoll('checkout');
             } else {
                 if (btnCheckoutStart) btnCheckoutStart.disabled = false;
                 if (btnCheckoutStop) btnCheckoutStop.disabled = true;
-                if (checkoutPoll) { clearInterval(checkoutPoll); checkoutPoll = null; }
+                stopPoll('checkout');
             }
 
             const statusKey = JSON.stringify({
@@ -2387,7 +2596,7 @@ function buildCheckoutRetestButton(r) {
                         ${ppsrBtn}
                     </div>`;
                     const cardCell = `<span style="font-family:monospace;font-size:0.72rem;letter-spacing:0.3px;">${cardDisplay}</span>${expiryDisplay ? `<br><span style="color:var(--text-muted);font-size:0.65rem;">${expiryDisplay}${cvvDisplay ? ' / ' + cvvDisplay : ''}</span>` : ''}`;
-                    tr.innerHTML = `<td class="code">${r.plate || '—'}</td><td>${badge}</td><td style="font-size:0.75rem;white-space:nowrap;">${cardCell}</td><td class="text-secondary" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; font-size:0.78rem;" title="${escAttr(outcome)}">${outcome}</td><td style="text-align:center;">${screenshotLink}</td><td style="white-space:nowrap;">${actions}</td>`;
+                    tr.innerHTML = `<td class="code">${esc(r.plate || '—')}</td><td>${badge}</td><td style="font-size:0.75rem;white-space:nowrap;">${cardCell}</td><td class="text-secondary" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; font-size:0.78rem;" title="${escAttr(outcome)}">${outcome}</td><td style="text-align:center;">${screenshotLink}</td><td style="white-space:nowrap;">${actions}</td>`;
                     checkoutResultsBody.appendChild(tr);
                 });
                 bindCheckoutRetestButtons(checkoutResultsBody);
@@ -2437,7 +2646,7 @@ function buildCheckoutRetestButton(r) {
                     showToast((data && (data.error || data.message)) || 'Failed to start checkout', '⚠️', 3000);
                     return;
                 }
-                if (!checkoutPoll) checkoutPoll = setInterval(pollCheckout, 2500);
+                startPoll('checkout');
                 pollCheckout();
                 showToast('Checkout started', '🚀', 2500);
             } catch (e) {
@@ -2577,9 +2786,14 @@ function buildCheckoutRetestButton(r) {
     // Export live/dead checkout cards to CSV
     const btnCheckoutExportCards = document.getElementById('btn-checkout-export-cards');
     if (btnCheckoutExportCards) {
-        btnCheckoutExportCards.addEventListener('click', () => {
+        btnCheckoutExportCards.addEventListener('click', async () => {
             haptic();
-            if (!confirm('Export checkout cards CSV with full PAN/CVV? This requires explicit confirmation.')) return;
+            if (!await confirmAction({
+                title: 'Export Checkout Cards',
+                body: 'Export checkout cards CSV with full PAN / CVV? This is sensitive data and requires explicit confirmation.',
+                tone: 'critical',
+                confirmLabel: 'Export PAN + CVV'
+            })) return;
             window.location.href = '/api/checkout/export-cards?confirm=1';
         });
     }
@@ -2596,7 +2810,7 @@ function buildCheckoutRetestButton(r) {
             tr.id = `card-queue-row-${i}`;
             const qDisplay = card.card_number || card.card_last4 || '????';
             const qCvv = card.cvv || card.csc || '';
-            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${qDisplay}</td><td class="code">${card.expiry_month}/${card.expiry_year}${qCvv ? ' / ' + qCvv : ''}</td><td id="card-queue-status-${i}"><span class="badge">PENDING</span></td><td id="card-queue-details-${i}" class="text-muted">${card.cardholder_name || 'Queued'}</td>`;
+            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${qDisplay}</td><td class="code">${esc(card.expiry_month)}/${esc(card.expiry_year)}${qCvv ? ' / ' + esc(qCvv) : ''}</td><td id="card-queue-status-${i}"><span class="badge">PENDING</span></td><td id="card-queue-details-${i}" class="text-muted">${card.cardholder_name || 'Queued'}</td>`;
             checkoutCardsQueueBody.appendChild(tr);
         });
     }
@@ -2647,7 +2861,7 @@ function buildCheckoutRetestButton(r) {
                 const cvvVal = c.cvv || c.csc || '';
                 let verified = '—';
                 try { verified = c.verified_at ? new Date(c.verified_at).toLocaleString() : '—'; } catch {}
-                tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${fullPan || '—'}</td><td class="code">${expiry}${cvvVal ? ' / ' + cvvVal : ''}</td><td class="code" style="color:var(--emerald);">${plate}</td><td class="text-muted" style="font-size:0.72rem;">${verified}</td>`;
+                tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${esc(fullPan) || '—'}</td><td class="code">${esc(expiry)}${cvvVal ? ' / ' + esc(cvvVal) : ''}</td><td class="code" style="color:var(--emerald);">${esc(plate)}</td><td class="text-muted" style="font-size:0.72rem;">${verified}</td>`;
                 vaultTableBody.appendChild(tr);
             });
         } catch (e) { console.error('Vault fetch error', e); }
@@ -2655,7 +2869,12 @@ function buildCheckoutRetestButton(r) {
 
     if (btnVaultClear) {
         btnVaultClear.addEventListener('click', async () => {
-            if (!confirm('Clear all live cards from vault?')) return;
+            if (!await confirmAction({
+                title: 'Clear Live Cards',
+                body: 'Clear all live cards from the vault? This cannot be undone.',
+                tone: 'warn',
+                confirmLabel: 'Clear vault'
+            })) return;
             haptic();
             try {
                 await fetch('/api/cards/vault', { method: 'DELETE' });
@@ -2689,7 +2908,7 @@ function buildCheckoutRetestButton(r) {
                 const fullNum = c.number || c.card_number || '';
                 const expiry = `${c.expiry_month || c.mm || ''}/${c.expiry_year || c.yy || ''}`;
                 const cvvVal = c.cvv || c.csc || '';
-                tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${fullNum || '—'}</td><td class="code">${expiry}</td><td class="code" style="font-size:0.72rem;">${cvvVal || '—'}</td>`;
+                tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${esc(fullNum) || '—'}</td><td class="code">${esc(expiry)}</td><td class="code" style="font-size:0.72rem;">${esc(cvvVal) || '—'}</td>`;
                 ppsrQueueTableBody.appendChild(tr);
             });
         } catch (e) { console.error('PPSR queue fetch error', e); }
@@ -2706,7 +2925,12 @@ function buildCheckoutRetestButton(r) {
 
     if (btnPpsrClearQueue) {
         btnPpsrClearQueue.addEventListener('click', async () => {
-            if (!confirm('Clear all dead cards from PPSR queue?')) return;
+            if (!await confirmAction({
+                title: 'Clear PPSR Queue',
+                body: 'Clear all dead cards from the PPSR queue? This cannot be undone.',
+                tone: 'warn',
+                confirmLabel: 'Clear queue'
+            })) return;
             haptic();
             try {
                 await fetch('/api/ppsr/clear-queue', { method: 'POST' });
@@ -2753,12 +2977,14 @@ function buildCheckoutRetestButton(r) {
     const bikefactsCurrentText = document.getElementById('bikefacts-current-text');
     const bikefactsResultsBody = document.getElementById('bikefacts-results-body');
     const bikefactsConfirmCheckout = document.getElementById('bikefacts-confirm-checkout');
-    let bikefactsPoll = null;
+    registerPoll('bikefacts', () => pollBikefacts(), 2500, 'mod-bikefacts');
 
-    function parseBikefactsCardsQueue(text) {
+    // ── Facts module shared helpers (BikeFacts + BoatFacts) ──
+    // Both modules were near-identical copies differing only by a DOM
+    // prefix. These factories keep one implementation.
+    function parseFactsCardsQueue(text, confirmEl) {
         if (!text) return [];
-        const cards = extractCardsFromText(text);
-        return cards.map((c, i) => ({
+        return extractCardsFromText(text).map((c, i) => ({
             id: i,
             holderName: c.cardholder_name,
             number: c.card_number,
@@ -2766,24 +2992,36 @@ function buildCheckoutRetestButton(r) {
             yy: c.expiry_year,
             cvv: c.cvv,
             status: 'PENDING',
-            confirmed: bikefactsConfirmCheckout ? bikefactsConfirmCheckout.checked : true
+            confirmed: confirmEl ? confirmEl.checked : true
         }));
     }
 
-    function renderBikefactsCardQueue(cards) {
-        if (!bikefactsCardsQueueBody) return;
+    function renderFactsCardQueue(prefix, tbody, cards) {
+        if (!tbody) return;
         if (!cards || cards.length === 0) {
-            bikefactsCardsQueueBody.innerHTML = '<tr><td colspan="4" class="table-empty">No cards loaded.</td></tr>';
+            tbody.innerHTML = `<tr><td colspan="4">${emptyStateHtml({
+                icon: '💳',
+                message: 'No cards loaded.',
+                hint: 'Paste cards into the queue above, then load.'
+            })}</td></tr>`;
             return;
         }
-        bikefactsCardsQueueBody.innerHTML = '';
+        tbody.innerHTML = '';
         cards.forEach((card, i) => {
             const tr = document.createElement('tr');
-            tr.id = `bikefacts-card-queue-row-${i}`;
+            tr.id = `${prefix}-card-queue-row-${i}`;
             const fullNum = card.number || card.card_number || '';
-            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${fullNum || '—'}</td><td class="code">${card.mm}/${card.yy}</td><td id="bikefacts-card-queue-status-${i}"><span class="badge">PENDING</span></td><td class="text-muted">${card.holderName || 'Unknown'}</td>`;
-            bikefactsCardsQueueBody.appendChild(tr);
+            tr.innerHTML =
+                `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${esc(fullNum) || '—'}</td>` +
+                `<td class="code">${esc(card.mm)}/${esc(card.yy)}</td>` +
+                `<td id="${prefix}-card-queue-status-${i}"><span class="badge">PENDING</span></td>` +
+                `<td class="text-muted">${esc(card.holderName) || 'Unknown'}</td>`;
+            tbody.appendChild(tr);
         });
+    }
+
+    function renderBikefactsCardQueue(cards) {
+        renderFactsCardQueue('bikefacts', bikefactsCardsQueueBody, cards);
     }
 
     async function loadBikefactsCardQueue() {
@@ -2820,12 +3058,12 @@ function buildCheckoutRetestButton(r) {
                 if (btnBikefactsStart) btnBikefactsStart.disabled = true;
                 if (btnBikefactsStop) btnBikefactsStop.disabled = false;
                 if (bikefactsStatusText) { bikefactsStatusText.textContent = 'Running'; bikefactsStatusText.className = 'stat-value text-emerald'; }
-                if (!bikefactsPoll) bikefactsPoll = setInterval(pollBikefacts, 2500);
+                startPoll('bikefacts');
             } else {
                 if (btnBikefactsStart) btnBikefactsStart.disabled = false;
                 if (btnBikefactsStop) btnBikefactsStop.disabled = true;
                 if (bikefactsStatusText) { bikefactsStatusText.textContent = 'Idle'; bikefactsStatusText.className = 'stat-value text-muted'; }
-                if (bikefactsPoll) { clearInterval(bikefactsPoll); bikefactsPoll = null; }
+                stopPoll('bikefacts');
             }
 
             const total = d.total || 0;
@@ -2875,7 +3113,7 @@ function buildCheckoutRetestButton(r) {
                         const screenshot = shotPath ? `<a href="${shotPath}" target="_blank" style="text-decoration:none;font-size:1.1rem;" title="View Screenshot">📸</a>` : '—';
                         const cardLabel = r.card_last4 ? `•••• ${r.card_last4}` : (r.id ?? '—');
                         const holder = r.cardholder_name || r.organisation || '—';
-                        tr.innerHTML = `<td class="code">${cardLabel}</td><td style="font-size:0.78rem;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${holder}">${holder}</td><td>${badge}</td><td style="text-align:center;">${cardIcon}</td><td class="text-secondary" style="font-size:0.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${rawDetails}">${details}</td><td>${screenshot}</td>`;
+                        tr.innerHTML = `<td class="code">${cardLabel}</td><td style="font-size:0.78rem;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(holder)}">${esc(holder)}</td><td>${badge}</td><td style="text-align:center;">${cardIcon}</td><td class="text-secondary" style="font-size:0.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(rawDetails)}">${esc(details)}</td><td>${screenshot}</td>`;
                         bikefactsResultsBody.appendChild(tr);
                     });
                 }
@@ -2899,7 +3137,7 @@ function buildCheckoutRetestButton(r) {
     const handoffWaListBody = document.getElementById('handoff-wa-list-body');
     const handoffBfCount = document.getElementById('handoff-bf-count');
     const handoffWaCount = document.getElementById('handoff-wa-count');
-    let handoffPoll = null;
+    registerPoll('handoff', () => pollHandoff(), 2500, 'mod-checkout');
 
     function handoffBadge(verdict) {
         if (verdict === 'LIVE') return '<span class="badge badge-live">LIVE</span>';
@@ -2932,7 +3170,7 @@ function buildCheckoutRetestButton(r) {
                 unrouted: '⚠️ <span class="badge badge-error">UNROUTED</span>'
             };
             const dest = destMap[String(t.destination)] || '—';
-            tr.innerHTML = `<td class="code">•••• ${t.card_last4 || '—'}</td><td style="font-size:0.78rem;">${trace || '—'}</td><td style="font-size:0.78rem;">${dest}</td>`;
+            tr.innerHTML = `<td class="code">•••• ${esc(t.card_last4) || '—'}</td><td style="font-size:0.78rem;">${esc(trace) || '—'}</td><td style="font-size:0.78rem;">${esc(dest)}</td>`;
             handoffTrailsBody.appendChild(tr);
         });
         while (handoffTrailsBody.children.length > 60) handoffTrailsBody.removeChild(handoffTrailsBody.firstChild);
@@ -2953,7 +3191,7 @@ function buildCheckoutRetestButton(r) {
                 : `•••• ${c.card_last4}`;
             const when = c.verified_at ? new Date(c.verified_at).toLocaleString() : '';
             const icon = c.source === 'HANDOFF_PPSR' ? '⚡' : c.source === 'HANDOFF_WAREGO' ? '🚗' : '🚲';
-            tr.innerHTML = `<td style="font-size:0.75rem;">${label} ${icon}</td><td class="text-secondary" style="font-size:0.7rem;">${when}</td>`;
+            tr.innerHTML = `<td style="font-size:0.75rem;">${esc(label)} ${icon}</td><td class="text-secondary" style="font-size:0.7rem;">${esc(when)}</td>`;
             tbody.appendChild(tr);
         });
         if (countEl) countEl.textContent = `(${items.length})`;
@@ -2976,7 +3214,7 @@ function buildCheckoutRetestButton(r) {
                 if (btnHandoffStart) btnHandoffStart.disabled = true;
                 if (btnHandoffStop) btnHandoffStop.disabled = false;
                 if (handoffStatusText) { handoffStatusText.textContent = 'Running'; handoffStatusText.className = 'stat-value text-emerald'; }
-                if (!handoffPoll) handoffPoll = setInterval(pollHandoff, 2500);
+                startPoll('handoff');
             } else {
                 if (btnHandoffStart) btnHandoffStart.disabled = false;
                 if (btnHandoffStop) btnHandoffStop.disabled = true;
@@ -2985,7 +3223,7 @@ function buildCheckoutRetestButton(r) {
                     handoffStatusText.textContent = stageLabel;
                     handoffStatusText.className = d.stage === 'error' ? 'stat-value text-rose' : (d.stage === 'complete' ? 'stat-value text-emerald' : 'stat-value text-muted');
                 }
-                if (handoffPoll) { clearInterval(handoffPoll); handoffPoll = null; }
+                stopPoll('handoff');
             }
             const total = (d.counts && d.counts.total) || 0;
             const done = (d.counts && d.counts.done) || 0;
@@ -3027,7 +3265,7 @@ function buildCheckoutRetestButton(r) {
                     pollHandoff();
                     return;
                 }
-                if (!handoffPoll) handoffPoll = setInterval(pollHandoff, 2500);
+                startPoll('handoff');
                 pollHandoff();
                 showToast('Handoff hierarchy started', '🔀', 2500);
             } catch (e) {
@@ -3092,7 +3330,7 @@ function buildCheckoutRetestButton(r) {
                     pollBikefacts();
                     return;
                 }
-                if (!bikefactsPoll) bikefactsPoll = setInterval(pollBikefacts, 2500);
+                startPoll('bikefacts');
                 pollBikefacts();
                 showToast('BikeFacts checkout started', '🚀', 2500);
             } catch (e) {
@@ -3153,13 +3391,6 @@ function buildCheckoutRetestButton(r) {
         });
     }
 
-    if (btnBoatfactsLoadCards) {
-        btnBoatfactsLoadCards.addEventListener('click', async () => {
-            haptic();
-            await loadBoatfactsCardQueue();
-        });
-    }
-
     // ── BoatFacts Checkout status/results ──
     const btnBoatfactsStart = document.getElementById('btn-boatfacts-start');
     const btnBoatfactsStop = document.getElementById('btn-boatfacts-stop');
@@ -3171,37 +3402,14 @@ function buildCheckoutRetestButton(r) {
     const boatfactsCurrentText = document.getElementById('boatfacts-current-text');
     const boatfactsResultsBody = document.getElementById('boatfacts-results-body');
     const boatfactsConfirmCheckout = document.getElementById('boatfacts-confirm-checkout');
-    let boatfactsPoll = null;
+    registerPoll('boatfacts', () => pollBoatfacts(), 2500, 'mod-boatfacts');
 
     function parseBoatfactsCardsQueue(text) {
-        if (!text) return [];
-        const cards = extractCardsFromText(text);
-        return cards.map((c, i) => ({
-            id: i,
-            holderName: c.cardholder_name,
-            number: c.card_number,
-            mm: c.expiry_month,
-            yy: c.expiry_year,
-            cvv: c.cvv,
-            status: 'PENDING',
-            confirmed: boatfactsConfirmCheckout ? boatfactsConfirmCheckout.checked : true
-        }));
+        return parseFactsCardsQueue(text, boatfactsConfirmCheckout);
     }
 
     function renderBoatfactsCardQueue(cards) {
-        if (!boatfactsCardsQueueBody) return;
-        if (!cards || cards.length === 0) {
-            boatfactsCardsQueueBody.innerHTML = '<tr><td colspan="4" class="table-empty">No cards loaded.</td></tr>';
-            return;
-        }
-        boatfactsCardsQueueBody.innerHTML = '';
-        cards.forEach((card, i) => {
-            const tr = document.createElement('tr');
-            tr.id = `boatfacts-card-queue-row-${i}`;
-            const fullNum = card.number || card.card_number || '';
-            tr.innerHTML = `<td class="code" style="font-size:0.72rem;font-family:monospace;letter-spacing:0.3px;">${fullNum || '—'}</td><td class="code">${card.mm}/${card.yy}</td><td id="boatfacts-card-queue-status-${i}"><span class="badge">PENDING</span></td><td class="text-muted">${card.holderName || 'Unknown'}</td>`;
-            boatfactsCardsQueueBody.appendChild(tr);
-        });
+        renderFactsCardQueue('boatfacts', boatfactsCardsQueueBody, cards);
     }
 
     async function loadBoatfactsCardQueue() {
@@ -3238,12 +3446,12 @@ function buildCheckoutRetestButton(r) {
                 if (btnBoatfactsStart) btnBoatfactsStart.disabled = true;
                 if (btnBoatfactsStop) btnBoatfactsStop.disabled = false;
                 if (boatfactsStatusText) { boatfactsStatusText.textContent = 'Running'; boatfactsStatusText.className = 'stat-value text-emerald'; }
-                if (!boatfactsPoll) boatfactsPoll = setInterval(pollBoatfacts, 2500);
+                startPoll('boatfacts');
             } else {
                 if (btnBoatfactsStart) btnBoatfactsStart.disabled = false;
                 if (btnBoatfactsStop) btnBoatfactsStop.disabled = true;
                 if (boatfactsStatusText) { boatfactsStatusText.textContent = 'Idle'; boatfactsStatusText.className = 'stat-value text-muted'; }
-                if (boatfactsPoll) { clearInterval(boatfactsPoll); boatfactsPoll = null; }
+                stopPoll('boatfacts');
             }
 
             const total = d.total || 0;
@@ -3284,12 +3492,19 @@ function buildCheckoutRetestButton(r) {
                         const screenshot = shotPath ? `<a href="${shotPath}" target="_blank" style="text-decoration:none;font-size:1.1rem;" title="View Screenshot">📸</a>` : '—';
                         const cardLabel = r.card_last4 ? `•••• ${r.card_last4}` : (r.id ?? '—');
                         const holder = r.cardholder_name || r.organisation || '—';
-                        tr.innerHTML = `<td class="code">${cardLabel}</td><td style="font-size:0.78rem;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${holder}">${holder}</td><td>${badge}</td><td style="text-align:center;">${cardIcon}</td><td class="text-secondary" style="font-size:0.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${rawDetails}">${details}</td><td>${screenshot}</td>`;
+                        tr.innerHTML = `<td class="code">${cardLabel}</td><td style="font-size:0.78rem;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(holder)}">${esc(holder)}</td><td>${badge}</td><td style="text-align:center;">${cardIcon}</td><td class="text-secondary" style="font-size:0.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(rawDetails)}">${esc(details)}</td><td>${screenshot}</td>`;
                         boatfactsResultsBody.appendChild(tr);
                     });
                 }
             }
         } catch (e) { console.error('BoatFacts poll', e); }
+    }
+
+    if (btnBoatfactsLoadCards) {
+        btnBoatfactsLoadCards.addEventListener('click', async () => {
+            haptic();
+            await loadBoatfactsCardQueue();
+        });
     }
 
     if (btnBoatfactsStart) {
@@ -3314,7 +3529,7 @@ function buildCheckoutRetestButton(r) {
                     pollBoatfacts();
                     return;
                 }
-                if (!boatfactsPoll) boatfactsPoll = setInterval(pollBoatfacts, 2500);
+                startPoll('boatfacts');
                 pollBoatfacts();
                 showToast('BoatFacts checkout started', '🚀', 2500);
             } catch (e) {
@@ -3887,7 +4102,7 @@ function buildCheckoutRetestButton(r) {
                         <td><span style="font-weight:600; color:var(--cyan);">${targetId.toUpperCase()}</span></td>
                         <td><code>•••• ${l4}</code></td>
                         <td>${card.expiry_month}/${card.expiry_year}</td>
-                        <td><span class="status-badge status-pending" style="display:inline-flex; align-items:center; gap:4px; padding:3px 8px; font-size:0.75rem; border-radius:999px; background:rgba(56, 189, 248, 0.15); color:#38bdf8;"><span class="pulse-dot" style="background:#38bdf8; width:6px; height:6px;"></span> Processing</span></td>
+                        <td><span class="status-badge status-pending"><span class="pulse-dot" style="background:var(--status-pending); width:6px; height:6px;"></span> Processing</span></td>
                         <td style="color:var(--text-muted); font-size:0.8rem;">Submitting to payment gateway…</td>
                         <td><span style="font-size:0.78rem; color:var(--text-muted);">—</span></td>
                         <td>—</td>
@@ -3971,7 +4186,7 @@ function buildCheckoutRetestButton(r) {
     // ═══ PAYADV BATCH RUNNER — isolated server process ═══
     const btnPayadvBatchStart = document.getElementById('btn-payadv-batch-start');
     const btnPayadvBatchStop = document.getElementById('btn-payadv-batch-stop');
-    let payadvBatchPoll = null;
+    registerPoll('payadv', () => pollPayadvBatch(), 2500, 'mod-top-checkouts');
 
     function renderPayadvBatchStatus(d) {
         const statusEl = document.getElementById('payadv-batch-status');
@@ -4015,11 +4230,11 @@ function buildCheckoutRetestButton(r) {
 
     function startPayadvBatchPolling() {
         pollPayadvBatch();
-        if (!payadvBatchPoll) payadvBatchPoll = setInterval(pollPayadvBatch, 2500);
+        startPoll('payadv');
     }
 
     function stopPayadvBatchPolling() {
-        if (payadvBatchPoll) { clearInterval(payadvBatchPoll); payadvBatchPoll = null; }
+        stopPoll('payadv');
     }
 
     if (btnPayadvBatchStart) {
@@ -4143,20 +4358,32 @@ function buildCheckoutRetestButton(r) {
         });
     });
 
-    document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-            if (checkoutPoll) { clearInterval(checkoutPoll); checkoutPoll = null; }
-            if (regoPoll) { clearInterval(regoPoll); regoPoll = null; }
-            if (payadvBatchPoll) { clearInterval(payadvBatchPoll); payadvBatchPoll = null; }
-            if (syslogsInterval) { clearInterval(syslogsInterval); syslogsInterval = null; }
-            return;
-        }
-        const active = document.querySelector('.module-view.active');
-        if (active) navigateTo(active.id);
-    });
-
     if (typeof checkPpsrMaintenance === 'function') {
         checkPpsrMaintenance();
     }
+
+    // ── Test bridge ──
+    // Deliberately small, read-mostly surface so the browser verification
+    // suite can drive real flows. Not used by any production code path.
+    window.__nexus = {
+        navigateTo,
+        confirmAction,
+        closeModal,
+        showToast,
+        esc,
+        emptyStateHtml,
+        factsRenderers: () => ({
+            bike: typeof renderBikefactsCardQueue,
+            boat: typeof renderBoatfactsCardQueue,
+            shared: typeof renderFactsCardQueue,
+            parse: typeof parseFactsCardsQueue,
+        }),
+        pollState: () => {
+            const out = {};
+            pollRegistry.forEach((e, id) => { out[id] = { running: !!e.timer, owner: e.owner, ms: e.ms }; });
+            return out;
+        },
+        currentView: () => currentView,
+    };
 
 });

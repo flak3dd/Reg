@@ -419,6 +419,10 @@ app.get('/style.css', (_req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
   res.sendFile(path.join(rootDir, 'public', 'style.css'));
 });
+app.get('/ui.css', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+  res.sendFile(path.join(rootDir, 'public', 'ui.css'));
+});
 
 // Auth-gate dashboard static entrypoints (W5)
 app.get('/index.html', (req, res) => {

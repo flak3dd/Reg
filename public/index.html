@@ -10,8 +10,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap"></noscript>
-    <link rel="stylesheet" href="/style.css?v=27">
-    <link rel="stylesheet" href="/portbeacon_style.css?v=27">
+    <link rel="stylesheet" href="/style.css?v=28">
+    <link rel="stylesheet" href="/ui.css?v=28">
 </head>
 <body>
     <!-- Animated Mesh Background -->
@@ -55,20 +55,16 @@
                     <h3 class="hub-title">System Logs</h3>
                     <span class="hub-sub">Worker diagnostics</span>
                 </div>
-                <div class="hub-card" data-target="mod-bikefacts" role="button" tabindex="0">
-            <div class="hub-card-icon" style="font-size:1.7rem;line-height:1;">🚲</div>
-            <div class="hub-card-body">
-              <div class="hub-card-title">BikeFacts</div>
-              <div class="hub-card-desc">PPSR bike-history report — single live card checkout.</div>
-            </div>
-          </div>
-          <div class="hub-card" data-target="mod-boatfacts" role="button" tabindex="0">
-            <div class="hub-card-icon" style="font-size:1.7rem;line-height:1;">⛵</div>
-            <div class="hub-card-body">
-              <div class="hub-card-title">BoatFacts</div>
-              <div class="hub-card-desc">PPSR boat-history report (HIN) — single live card checkout.</div>
-            </div>
-          </div>
+                      <div class="hub-card" data-target="mod-bikefacts" role="button" tabindex="0">
+                    <span class="hub-icon" aria-hidden="true">🚲</span>
+                    <h3 class="hub-title">BikeFacts</h3>
+                    <span class="hub-sub">Bike-history report · live card</span>
+                </div>
+                <div class="hub-card" data-target="mod-boatfacts" role="button" tabindex="0">
+                    <span class="hub-icon" aria-hidden="true">⛵</span>
+                    <h3 class="hub-title">BoatFacts</h3>
+                    <span class="hub-sub">Boat-history (HIN) · live card</span>
+                </div>
             </div>
         </section>
 
@@ -94,30 +90,29 @@
                     <span class="pulse-dot" id="ppsr-portal-status-dot" style="background: #10b981;"></span>
                     <span id="ppsr-portal-status-text">PPSR Portal: Online</span>
                 </div>
-                <div class="cardops-tabs" role="tablist" style="flex-basis: 100%; display: flex; gap: 8px; margin-top: 6px; border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; flex-wrap: wrap;">
-                    <button type="button" class="tab-btn cardops-tab active" data-coop-tab="mod-batch" style="background: rgba(255,255,255,0.06); border: 1px solid var(--glass-border); padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-primary); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">⚡ PPSR</button>
-                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-checkout" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💳 WAREGO</button>
-                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-top-checkouts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🎯 PAYADV</button>
-                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-bikefacts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🚲 BIKEF</button>
-                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-boatfacts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">⛵ BOATF</button>
+                <div class="tab-strip" role="tablist" aria-label="Payments modules">
+                    <button type="button" class="tab-item is-active" role="tab" data-coop-tab="mod-batch" aria-selected="true" aria-controls="mod-batch">⚡ PPSR</button>
+                    <button type="button" class="tab-item" role="tab" data-coop-tab="mod-checkout" aria-selected="false" aria-controls="mod-checkout">💳 WAREGO</button>
+                    <button type="button" class="tab-item" role="tab" data-coop-tab="mod-top-checkouts" aria-selected="false" aria-controls="mod-top-checkouts">🎯 PAYADV</button>
+                    <button type="button" class="tab-item" role="tab" data-coop-tab="mod-bikefacts" aria-selected="false" aria-controls="mod-bikefacts">🚲 BIKEF</button>
+                    <button type="button" class="tab-item" role="tab" data-coop-tab="mod-boatfacts" aria-selected="false" aria-controls="mod-boatfacts">⛵ BOATF</button>
                 </div>
-                <div class="cardops-runbar" style="flex-basis: 100%; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--glass-border);">
-                    <span style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em;">Run isolated</span>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="ppsr" checked style="cursor:pointer;"> PPSR</label>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="warego" checked style="cursor:pointer;"> WAREGO</label>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="payadv" checked style="cursor:pointer;"> PAYADV</label>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:0.78rem; color:var(--text-muted);">PPSR count <input type="number" class="pa-ppsr-count" min="1" max="50" value="5" style="width:60px; padding:4px 8px; border-radius:var(--radius-sm); background:var(--bg-surface); color:var(--text-primary); border:1px solid var(--border-subtle); font-size:0.8rem;"></label>
-                    <button type="button" class="btn btn-primary pa-run-selected-btn" style="width:auto; padding:6px 16px; font-size:0.82rem;">▶ Run Selected</button>
-                    <span class="pa-run-feedback" style="font-size:0.78rem; color:var(--text-muted);"></span>
+                <div class="runbar">
+                    <span class="runbar-label">Run isolated</span>
+                    <label class="runbar-check"><input type="checkbox" class="pa-module-select" data-module="ppsr" checked> PPSR</label>
+                    <label class="runbar-check"><input type="checkbox" class="pa-module-select" data-module="warego" checked> WAREGO</label>
+                    <label class="runbar-check"><input type="checkbox" class="pa-module-select" data-module="payadv" checked> PAYADV</label>
+                    <label class="runbar-check">PPSR count <input type="number" class="pa-ppsr-count input-inline" min="1" max="50" value="5"></label>
+                    <button type="button" class="btn btn-primary btn-sm pa-run-selected-btn">▶ Run Selected</button>
+                    <span class="pa-run-feedback runbar-feedback"></span>
                 </div>
             </div>
             <div class="module-body">
-                <div class="portal-maintenance-banner" id="ppsr-maintenance-alert" style="display: none; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: var(--radius-sm); padding: 14px 18px; margin-bottom: 16px;">
-                    <div style="display: flex; gap: 12px; align-items: flex-start;">
-                        <span style="font-size: 1.5rem; line-height: 1.2;">⚠️</span>
-                        <div>
-                            <div style="font-weight: 600; color: #f59e0b; font-size: 0.95rem;">Australian Government PPSR Maintenance Active (Wednesdays 9:00 PM – 11:59 PM AEST)</div>
-                            <div style="color: var(--text-secondary); font-size: 0.82rem; margin-top: 4px; line-height: 1.4;">
+                <div class="banner banner-warning portal-maintenance-banner" id="ppsr-maintenance-alert" hidden>
+                    <span class="banner-icon" aria-hidden="true">⚠️</span>
+                    <div>
+                        <div class="banner-title">Australian Government PPSR Maintenance Active (Wednesdays 9:00 PM – 11:59 PM AEST)</div>
+                        <div class="banner-body">
                                 The federal PPSR portal (<code style="font-size: 0.8rem; color: var(--accent-cyan);">transact.ppsr.gov.au</code>) is offline for routine maintenance until midnight Canberra time. Live VIN search charges cannot be processed by the government portal right now. <strong>Your cards are NOT declined.</strong> You can use the <strong>Checkout</strong> module to test cards.
                             </div>
                         </div>
@@ -429,21 +424,21 @@
             <div class="module-header" style="flex-wrap: wrap; gap: 8px;">
                 <button class="btn-back" data-nav="home">←</button>
                 <h2 class="module-title"><span class="title-accent">WARE</span>GO</h2>
-                <div class="cardops-tabs" role="tablist" style="flex-basis: 100%; display: flex; gap: 8px; margin-top: 6px; border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; flex-wrap: wrap;">
-                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-batch" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">⚡ PPSR</button>
-                    <button type="button" class="tab-btn cardops-tab active" data-coop-tab="mod-checkout" style="background: rgba(255,255,255,0.06); border: 1px solid var(--glass-border); padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-primary); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💳 WAREGO</button>
-                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-top-checkouts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🎯 PAYADV</button>
-                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-bikefacts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🚲 BIKEF</button>
-                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-boatfacts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">⛵ BOATF</button>
+                <div class="tab-strip" role="tablist" aria-label="Payments modules">
+                    <button type="button" class="tab-item" role="tab" data-coop-tab="mod-batch" aria-selected="false" aria-controls="mod-batch">⚡ PPSR</button>
+                    <button type="button" class="tab-item is-active" role="tab" data-coop-tab="mod-checkout" aria-selected="true" aria-controls="mod-checkout">💳 WAREGO</button>
+                    <button type="button" class="tab-item" role="tab" data-coop-tab="mod-top-checkouts" aria-selected="false" aria-controls="mod-top-checkouts">🎯 PAYADV</button>
+                    <button type="button" class="tab-item" role="tab" data-coop-tab="mod-bikefacts" aria-selected="false" aria-controls="mod-bikefacts">🚲 BIKEF</button>
+                    <button type="button" class="tab-item" role="tab" data-coop-tab="mod-boatfacts" aria-selected="false" aria-controls="mod-boatfacts">⛵ BOATF</button>
                 </div>
-                <div class="cardops-runbar" style="flex-basis: 100%; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--glass-border);">
-                    <span style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em;">Run isolated</span>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="ppsr" checked style="cursor:pointer;"> PPSR</label>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="warego" checked style="cursor:pointer;"> WAREGO</label>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="payadv" checked style="cursor:pointer;"> PAYADV</label>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:0.78rem; color:var(--text-muted);">PPSR count <input type="number" class="pa-ppsr-count" min="1" max="50" value="5" style="width:60px; padding:4px 8px; border-radius:var(--radius-sm); background:var(--bg-surface); color:var(--text-primary); border:1px solid var(--border-subtle); font-size:0.8rem;"></label>
-                    <button type="button" class="btn btn-primary pa-run-selected-btn" style="width:auto; padding:6px 16px; font-size:0.82rem;">▶ Run Selected</button>
-                    <span class="pa-run-feedback" style="font-size:0.78rem; color:var(--text-muted);"></span>
+                <div class="runbar">
+                    <span class="runbar-label">Run isolated</span>
+                    <label class="runbar-check"><input type="checkbox" class="pa-module-select" data-module="ppsr" checked> PPSR</label>
+                    <label class="runbar-check"><input type="checkbox" class="pa-module-select" data-module="warego" checked> WAREGO</label>
+                    <label class="runbar-check"><input type="checkbox" class="pa-module-select" data-module="payadv" checked> PAYADV</label>
+                    <label class="runbar-check">PPSR count <input type="number" class="pa-ppsr-count input-inline" min="1" max="50" value="5"></label>
+                    <button type="button" class="btn btn-primary btn-sm pa-run-selected-btn">▶ Run Selected</button>
+                    <span class="pa-run-feedback runbar-feedback"></span>
                 </div>
             </div>
             <div class="module-body">
@@ -663,21 +658,21 @@
                     <span class="pulse-dot" style="background: #38bdf8;"></span>
                     <span style="color: #38bdf8; font-weight: 600;">Pay Advantage API Active</span>
                 </div>
-                <div class="cardops-tabs" role="tablist" style="flex-basis: 100%; display: flex; gap: 8px; margin-top: 6px; border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; flex-wrap: wrap;">
-                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-batch" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">⚡ PPSR</button>
-                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-checkout" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">💳 WAREGO</button>
-                    <button type="button" class="tab-btn cardops-tab active" data-coop-tab="mod-top-checkouts" style="background: rgba(255,255,255,0.06); border: 1px solid var(--glass-border); padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-primary); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🎯 PAYADV</button>
-                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-bikefacts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">🚲 BIKEF</button>
-                    <button type="button" class="tab-btn cardops-tab" data-coop-tab="mod-boatfacts" style="background: transparent; border: 1px solid transparent; padding: 8px 16px; border-radius: var(--radius-md); color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.2s;">⛵ BOATF</button>
+                <div class="tab-strip" role="tablist" aria-label="Payments modules">
+                    <button type="button" class="tab-item" role="tab" data-coop-tab="mod-batch" aria-selected="false" aria-controls="mod-batch">⚡ PPSR</button>
+                    <button type="button" class="tab-item" role="tab" data-coop-tab="mod-checkout" aria-selected="false" aria-controls="mod-checkout">💳 WAREGO</button>
+                    <button type="button" class="tab-item is-active" role="tab" data-coop-tab="mod-top-checkouts" aria-selected="true" aria-controls="mod-top-checkouts">🎯 PAYADV</button>
+                    <button type="button" class="tab-item" role="tab" data-coop-tab="mod-bikefacts" aria-selected="false" aria-controls="mod-bikefacts">🚲 BIKEF</button>
+                    <button type="button" class="tab-item" role="tab" data-coop-tab="mod-boatfacts" aria-selected="false" aria-controls="mod-boatfacts">⛵ BOATF</button>
                 </div>
-                <div class="cardops-runbar" style="flex-basis: 100%; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--glass-border);">
-                    <span style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em;">Run isolated</span>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="ppsr" checked style="cursor:pointer;"> PPSR</label>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="warego" checked style="cursor:pointer;"> WAREGO</label>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;"><input type="checkbox" class="pa-module-select" data-module="payadv" checked style="cursor:pointer;"> PAYADV</label>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:0.78rem; color:var(--text-muted);">PPSR count <input type="number" class="pa-ppsr-count" min="1" max="50" value="5" style="width:60px; padding:4px 8px; border-radius:var(--radius-sm); background:var(--bg-surface); color:var(--text-primary); border:1px solid var(--border-subtle); font-size:0.8rem;"></label>
-                    <button type="button" class="btn btn-primary pa-run-selected-btn" style="width:auto; padding:6px 16px; font-size:0.82rem;">▶ Run Selected</button>
-                    <span class="pa-run-feedback" style="font-size:0.78rem; color:var(--text-muted);"></span>
+                <div class="runbar">
+                    <span class="runbar-label">Run isolated</span>
+                    <label class="runbar-check"><input type="checkbox" class="pa-module-select" data-module="ppsr" checked> PPSR</label>
+                    <label class="runbar-check"><input type="checkbox" class="pa-module-select" data-module="warego" checked> WAREGO</label>
+                    <label class="runbar-check"><input type="checkbox" class="pa-module-select" data-module="payadv" checked> PAYADV</label>
+                    <label class="runbar-check">PPSR count <input type="number" class="pa-ppsr-count input-inline" min="1" max="50" value="5"></label>
+                    <button type="button" class="btn btn-primary btn-sm pa-run-selected-btn">▶ Run Selected</button>
+                    <span class="pa-run-feedback runbar-feedback"></span>
                 </div>
             </div>
             <div class="module-body">
@@ -1046,8 +1041,23 @@
 
 
     <!-- Toast Notifications -->
-    <div id="toast-container" class="toast-container"></div>
+    <div id="toast-container" class="toast-container" role="region" aria-label="Notifications" aria-live="polite"></div>
 
-    <script src="/app.js?v=54"></script>
+    <!-- Modal dialog shell (aria/UX upgrade) -->
+    <div class="modal-overlay" id="modal-overlay" hidden>
+        <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-body" data-tone="info">
+            <div class="modal-header">
+                <span class="modal-icon" id="modal-icon" aria-hidden="true">ℹ️</span>
+                <h3 class="modal-title" id="modal-title">Confirm</h3>
+            </div>
+            <div class="modal-body" id="modal-body">Are you sure?</div>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-secondary" id="modal-cancel">Cancel</button>
+                <button type="button" class="btn btn-primary" id="modal-confirm">Confirm</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/app.js?v=55"></script>
 </body>
 </html>

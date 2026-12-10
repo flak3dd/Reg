@@ -1,0 +1,351 @@
+/* ═══════════════════════════════════════════════════════════════
+   NEXUS — UI Layer
+   Loaded after style.css. Layers on top of the existing
+   "Cartographic Operations Table" design language; does not
+   replace it. Order: tokens → primitives → components →
+   utilities → responsive.
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ═══ 1. TOKENS ═══
+   Completes the variable vocabulary consumed by style.css and
+   app.js. Three were referenced but never declared:
+   --accent-cyan, --border-subtle, --dock-panel-height. */
+:root {
+    /* Previously undefined — referenced by toast rules and inputs */
+    --accent-cyan: var(--cyan);
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --dock-panel-height: 90px;
+
+    /* Semantic status layer, so app.js stops hardcoding hexes */
+    --status-pending: #38bdf8;
+    --status-pending-bg: rgba(56, 189, 248, 0.15);
+    --status-info: var(--cyan);
+    --status-live: var(--emerald);
+    --status-dead: var(--rose);
+    --status-error: var(--amber);
+
+    /* Severity ramp — single source for banners and badges */
+    --severity-info: var(--cyan);
+    --severity-warn: var(--amber);
+    --severity-critical: var(--rose);
+
+    /* Interaction sizes — 44px honours the WCAG touch target floor */
+    --control-h-sm: 32px;
+    --control-h: 38px;
+    --control-h-lg: 44px;
+    --tap-min: 44px;
+
+    /* Z-index scale — replaces ad-hoc 9999 literals */
+    --z-dock: 900;
+    --z-overlay: 1000;
+    --z-modal: 1010;
+    --z-toast: 9999;
+}
+
+/* ═══ 2. PRIMITIVES ═══ */
+
+/* Single focus treatment for the whole app. Declared here so new
+   components inherit it instead of each re-inventing a ring. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+}
+
+/* ═══ 3. COMPONENTS ═══ */
+
+/* ── Tab strip ──
+   Absorbs the three hand-written cardops-tab strips (index.html
+   97 / 432 / 666) and the older .tabs-bar / .rego-view-tabs
+   variants. One container + one item. */
+.tab-strip {
+    flex-basis: 100%;
+    display: flex;
+    gap: 8px;
+    margin-top: 6px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--glass-border);
+    flex-wrap: wrap;
+}
+
+.tab-strip .tab-item {
+    appearance: none;
+    background: transparent;
+    border: 1px solid transparent;
+    padding: 8px 16px;
+    border-radius: var(--radius-md);
+    color: var(--text-muted);
+    cursor: pointer;
+    font-family: inherit;
+    font-weight: 600;
+    font-size: 0.85rem;
+    transition: background var(--dur) var(--ease-out),
+                border-color var(--dur) var(--ease-out),
+                color var(--dur) var(--ease-out);
+}
+
+.tab-strip .tab-item:hover {
+    background: var(--glass-hover);
+    color: var(--text-secondary);
+}
+
+.tab-strip .tab-item[aria-selected="true"] {
+    background: var(--glass-active);
+    border-color: var(--glass-border);
+    color: var(--text-primary);
+}
+
+.tab-strip .tab-item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+/* ── Run bar ──
+   Was duplicated inline three times. */
+.runbar {
+    flex-basis: 100%;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: 2px;
+    padding-top: 8px;
+    border-top: 1px solid var(--glass-border);
+}
+
+.runbar-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+.runbar-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+    min-height: var(--control-h-sm);
+}
+
+.runbar-feedback {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+}
+
+/* ── Banner ──
+   Replaces the fully-inline maintenance banner. */
+.banner {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 14px 18px;
+    margin-bottom: 16px;
+    border-radius: var(--radius-sm);
+}
+
+.banner[hidden] { display: none; }
+
+.banner-icon {
+    font-size: 1.5rem;
+    line-height: 1.2;
+    flex-shrink: 0;
+}
+
+.banner-title {
+    font-weight: 600;
+    font-size: 0.95rem;
+}
+
+.banner-body {
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    margin-top: 4px;
+    line-height: 1.4;
+}
+
+.banner-warning {
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.banner-warning .banner-title { color: var(--amber); }
+
+.banner-critical {
+    background: rgba(251, 113, 133, 0.12);
+    border: 1px solid rgba(251, 113, 133, 0.4);
+}
+
+.banner-critical .banner-title { color: var(--rose); }
+
+.banner-info {
+    background: rgba(34, 211, 238, 0.1);
+    border: 1px solid rgba(34, 211, 238, 0.35);
+}
+
+.banner-info .banner-title { color: var(--cyan); }
+
+/* ── Modal ──
+   Single dialog shell for the app. Replaces the six native
+   confirm() calls, which render an unstyled browser dialog and
+   steal focus without any ARIA semantics. */
+.modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(4, 7, 12, 0.7);
+    backdrop-filter: blur(6px);
+    opacity: 0;
+    transition: opacity var(--dur) var(--ease-out);
+}
+
+.modal-overlay.is-open { opacity: 1; }
+
+.modal-overlay[hidden] { display: none; }
+
+.modal {
+    width: 100%;
+    max-width: 440px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    transform: translateY(8px) scale(0.98);
+    transition: transform var(--dur) var(--ease-out);
+}
+
+.modal-overlay.is-open .modal { transform: translateY(0) scale(1); }
+
+.modal-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 18px 20px 0;
+}
+
+.modal-icon { font-size: 1.3rem; line-height: 1; }
+
+.modal-title {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    letter-spacing: 0.02em;
+}
+
+.modal-body {
+    padding: 12px 20px 4px;
+    color: var(--text-secondary);
+    font-size: 0.88rem;
+    line-height: 1.55;
+    overflow-wrap: break-word;
+}
+
+.modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 18px 20px 20px;
+}
+
+/* Tone accents — the icon bar mirrors toast severity styling */
+.modal[data-tone="info"]    { border-top: 2px solid var(--status-info); }
+.modal[data-tone="warn"]    { border-top: 2px solid var(--amber); }
+.modal[data-tone="critical"]{ border-top: 2px solid var(--rose); }
+
+/* ── Empty state ──
+   Replaces bare "No hits yet." table cells with an actionable
+   panel: icon, message, optional retry. */
+.empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 28px 16px;
+    text-align: center;
+    color: var(--text-muted);
+}
+
+.empty-state-icon { font-size: 1.6rem; opacity: 0.7; }
+
+.empty-state-msg {
+    font-size: 0.85rem;
+    max-width: 320px;
+    line-height: 1.5;
+}
+
+.empty-state-hint {
+    font-size: 0.75rem;
+    color: var(--text-ghost);
+}
+
+.empty-state .btn { margin-top: 6px; }
+
+/* ═══ 4. UTILITIES ═══ */
+
+/* Inline numeric/text field sized to its content (runbar count). */
+.input-inline {
+    width: 60px;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-subtle);
+    font-size: 0.8rem;
+    font-family: inherit;
+}
+
+/* Compact primary action — runbar "Run Selected". */
+.btn-sm {
+    width: auto;
+    padding: 6px 16px;
+    font-size: 0.82rem;
+    min-height: var(--control-h-sm);
+}
+
+/* ═══ 5. FIXUPS ═══ */
+
+/* Status-badge base had no background — JS-rendered badges using
+   the bare class rendered transparent. Mirror the .badge base. */
+.status-badge { background: rgba(0, 0, 0, 0.25); }
+
+.status-badge.status-pending {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    font-size: 0.75rem;
+    letter-spacing: 0.04em;
+    border-radius: var(--radius-full);
+    background: var(--status-pending-bg);
+    color: var(--status-pending);
+}
+
+/* ═══ 5. RESPONSIVE ═══ */
+@media (max-width: 768px) {
+    /* Icon-only controls meet the 44px touch floor */
+    .dock-btn, .btn-back, .btn-icon { min-width: var(--tap-min); min-height: var(--tap-min); }
+
+    .modal-actions { flex-direction: column-reverse; }
+    .modal-actions .btn { width: 100%; min-height: var(--tap-min); }
+    /* confirmAction() swaps the confirm button's class at runtime
+       (btn-primary → btn-danger); cover both shapes explicitly. */
+    .modal-actions .btn-primary,
+    .modal-actions .btn-danger,
+    .modal-actions .btn-secondary { width: 100%; }
+
+    .tab-strip .tab-item { padding: 10px 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .modal-overlay, .modal { transition: none; }
+    .toast { animation: none; }
+}
+
