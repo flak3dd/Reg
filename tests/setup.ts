@@ -15,6 +15,7 @@ vi.mock('playwright-extra', () => ({
     use: vi.fn(),
     launch: vi.fn(async () => ({
       newContext: vi.fn(async () => ({
+        addInitScript: vi.fn(),
         newPage: vi.fn(async () => ({})),
         close: vi.fn(),
       })),
@@ -34,3 +35,7 @@ vi.mock('playwright', () => ({
     launch: vi.fn(),
   },
 }));
+
+// Snapshot IPROYAL_ENDPOINTS env before tests mutate it, so restored state survives.
+globalThis.__IPROYAL_ENV_ORIG__ = globalThis.__IPROYAL_ENV_ORIG__ || { ...process.env };
+

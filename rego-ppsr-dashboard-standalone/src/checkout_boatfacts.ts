@@ -41,6 +41,8 @@ import {
   tryCheckboxInPageOrFrames,
   tryClickInPageOrFrames,
   getPageText,
+  appendLiveCardToVault,
+  appendDeadCardToPpsrList,
 } from './checkout_helpers.js';
 import { classifyCheckoutOutcome, isStillOnPaymentForm } from './seams.js';
 import { lookupBin, extractBin } from './bin_lookup.js';
@@ -325,46 +327,24 @@ export function mapBoatfactsPageOutcome(
 }
 
 // --- Vault ---
-const deadListFile = path.join(rootDir, 'ppsr', 'input_cards.txt');
 
 async function appendDeadCard(card: NormalizedBoatfactsCard): Promise<boolean> {
-  try {
-    const line = `${card.card_number}|${card.expiry_month}|${card.expiry_year}|${card.cvv}`;
-    if (!fs.existsSync(path.dirname(deadListFile))) fs.mkdirSync(path.dirname(deadListFile), { recursive: true });
-    fs.appendFileSync(deadListFile, line + '\n');
-    log(`Card ****${card.card_number.slice(-4)} moved to dead list (boatfacts)`, 'warning');
-    return true;
-  } catch (err: any) {
-    log(`Failed to write dead list: ${err.message}`, 'error');
-    return false;
-  }
+  const added = appendDeadCardToPpsrList(card);
+  if (added) log(`Card ****${card.card_number.slice(-4)} moved to dead list (boatfacts)`, 'warning');
+  return added;
 }
 
 export function recordLiveCard(card: NormalizedBoatfactsCard) {
-  try {
-    if (card.card_number.length < 13) return;
-    let vault: any[] = [];
-    const liveCardVaultFile = path.join(rootDir, 'data', 'live_card_vault.json');
-    if (fs.existsSync(liveCardVaultFile)) {
-      try { vault = JSON.parse(fs.readFileSync(liveCardVaultFile, 'utf8')); } catch {}
-    }
-    if (vault.some((c: any) => c.card_number === card.card_number)) return;
-    vault.push({
-      card_number: card.card_number,
-      card_last4: card.card_number.slice(-4),
-      expiry_month: card.expiry_month,
-      expiry_year: card.expiry_year,
-      cvv: card.cvv || '',
-      cardholder_name: card.cardholder_name || 'Cardholder',
-      source_plate: 'BOATFACTS',
-      verified_at: new Date().toISOString(),
-      details: 'BoatFacts report purchase — card worked',
-    });
-    fs.writeFileSync(liveCardVaultFile, JSON.stringify(vault, null, 2));
-    log(`Card ****${card.card_number.slice(-4)} saved to live card vault (boatfacts)`, 'success');
-  } catch (err: any) {
-    log(`Failed to write live card vault: ${err.message}`, 'error');
-  }
+  const added = appendLiveCardToVault({
+    card_number: card.card_number,
+    expiry_month: card.expiry_month,
+    expiry_year: card.expiry_year,
+    cvv: card.cvv,
+    cardholder_name: card.cardholder_name,
+    source_plate: 'BOATFACTS',
+    details: 'BoatFacts report purchase — card worked',
+  });
+  if (added) log(`Card ****${card.card_number.slice(-4)} saved to live card vault (boatfacts)`, 'success');
 }
 
 // --- Playwright helpers ---

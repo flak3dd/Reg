@@ -101,6 +101,29 @@ def test_error_detection():
     print(f"Results: {passed} passed, {failed} failed")
     print("="*60 + "\n")
 
+    # Additional test: SearchResult with crashed error
+    print("Test: PPSR search crashed error")
+    crashed = SearchResult(
+        vin="TEST_VIN_002",
+        success=False,
+        raw_text="",
+        interests=[],
+        stolen=None,
+        written_off=None,
+        error="PPSR search crashed: Playwright launch failed",
+    )
+    if crashed.success is False and "crashed" in (crashed.error or ""):
+        print(f"  ✓ Crashed error properly formatted: {crashed.error}")
+        passed += 1
+    else:
+        print(f"  ✗ Crashed error malformed: success={crashed.success}, error={crashed.error}")
+        failed += 1
+    print()
+
+    print("="*60)
+    print(f"Results: {passed} passed, {failed} failed")
+    print("="*60 + "\n")
+
     return failed == 0
 
 

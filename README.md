@@ -61,6 +61,20 @@ screenshots/  logs/  Live capture dirs
 
 `railway.json` and `render.yaml` stay at the repo root so deploy tools can find them. Full map: `docs/LAYOUT.md`.
 
+## IPRoyal sticky-session proxy pool
+
+**Optional second proxy provider alongside Bright Data.** Each `IPROYAL_ENDPOINTS`
+entry (`host:port:user:pass`, whitespace/newline separated) is one sticky-session
+exit: IPRoyal pins the same session id inside the password
+(`..._country-au_session-XXXXXXXX_lifetime-168h_streaming-1`), and each seeded
+endpoint is an independent exit the pool round-robins across browser launches.
+
+- Config: set `IPROYAL_ENDPOINTS` in `.env` (see `.env.example`). Leave empty to disable the pool.
+- Selection: `launchStealthBrowser` tries up to 2 IPRoyal endpoints first, then Bright Data Web Unlocker zones, then falls back to a direct connection.
+- Health: 3 consecutive failures mark an endpoint unhealthy (skipped by rotation); a successful `POST /api/proxy/test {zoneId:"iproyal_N"}` clears it. All-unhealthy resets the pool rather than dying.
+- APIs: `GET /api/proxy/pool` (diagnostics, usernames masked), `POST /api/proxy/pool/reload` (hot-reload from posted `raw` or env — credential rotation without restart), plus `iproyal_N` zones on `/api/proxy/zones` and `/api/proxy/test`.
+- No credentials in source or dashboard responses; secrets live only in `.env` (gitignored).
+
 ## Docker
 
 - `.dockerignore` excludes `data/`, `results/`, `logs/`, `screenshots/`, vaults, `cards*.txt`, and `*.env` so secrets are not baked into image layers

@@ -64,14 +64,13 @@ import { getFingerprintRotation, type FingerprintProfile } from './fingerprint.j
 import {
   getProxyZones as getPoolProxyZones,
   getIPRoyalEndpoints,
+  findIPRoyalEndpoint,
   hasIPRoyalPool,
   IPROYAL_POOL_SIZE,
-  buildIPRoyalConfig,
-  getNextHealthyIPRoyalEndpoint,
-  markIPRoyalFailure,
-  markIPRoyalSuccess,
+  checkProxyHealth,
   reloadIPRoyalPool,
   setProxyEnabled,
+  setProxyHealthFile,
 } from './browser.js';
 export { sessions };
 
@@ -1729,6 +1728,9 @@ app.get('/api/rego/history', (req, res) => {
 // ─── Proxy Management Routes ─────────────────────────────────────────────────
 
 const PROXY_HEALTH_FILE = path.join(DATA_DIR, 'proxy_health.json');
+if (!process.env.VITEST) {
+  setProxyHealthFile(PROXY_HEALTH_FILE);
+}
 
 app.get('/api/proxy/zones', (req, res) => {
   // Live pool snapshot: Bright Data zones + IPRoyal sticky endpoints, already
@@ -1749,6 +1751,7 @@ app.get('/api/proxy/zones', (req, res) => {
   });
 
   const brightDataConfigured = !!(process.env.BRIGHTDATA_USER && process.env.BRIGHTDATA_PASS);
+  const iproyalZones = zones.filter(z => z.id.startsWith('iproyal_'));
   res.json({
     zones,
     configured: brightDataConfigured || hasIPRoyalPool(),
@@ -1756,7 +1759,7 @@ app.get('/api/proxy/zones', (req, res) => {
     iproyal: {
       enabled: hasIPRoyalPool(),
       poolSize: IPROYAL_POOL_SIZE(),
-      healthy: getIPRoyalEndpoints().filter(e => e.healthy).length,
+      healthy: iproyalZones.filter(e => e.healthy).length,
     },
     enabled: proxyEnabledState,
   });
@@ -1784,110 +1787,61 @@ setProxyEnabled(proxyEnabledState);
 
 app.post('/api/proxy/toggle', (req, res) => {
   proxyEnabledState = !!req.body.enabled;
-  // Write config file for checkout.ts to read on startup
+  // Write config file for worker subprocesses to read on startup
   try {
     fs.writeFileSync(PROXY_ENABLED_FILE, JSON.stringify({ enabled: proxyEnabledState }));
+    fileCache.delete(PROXY_ENABLED_FILE);
   } catch {}
   setProxyEnabled(proxyEnabledState);
   res.json({ enabled: proxyEnabledState });
 });
 
 app.post('/api/proxy/test', async (req, res) => {
-  const { zoneId } = req.body;
-  if (!zoneId) return res.status(400).json({ error: 'zoneId required' });
+  const { zoneId } = req.body || {};
+  if (!zoneId || typeof zoneId !== 'string') {
+    return res.status(400).json({ error: 'zoneId required' });
+  }
 
-  // IPRoyal sticky endpoints use the shared pool health check (marks pool state).
-  const royalEndpoints = getIPRoyalEndpoints();
-  if (royalEndpoints.some(e => e.id === zoneId)) {
-    const { checkProxyHealth } = await import('./browser.js');
-    const result = await checkProxyHealth(zoneId);
+  const isIPRoyal = !!findIPRoyalEndpoint(zoneId);
+  const knownZones = getPoolProxyZones();
+  if (!isIPRoyal && !knownZones.some(z => z.id === zoneId)) {
+    return res.status(400).json({ healthy: false, latency: 0, error: `Unknown proxy zone: ${zoneId}`, zone: zoneId });
+  }
+
+  if (!isIPRoyal) {
+    const bdUser = (process.env.BRIGHTDATA_USER || '').trim();
+    const bdPass = (process.env.BRIGHTDATA_PASS || '').trim();
+    if (!bdUser || !bdPass) {
+      return res.json({
+        healthy: false,
+        latency: 0,
+        error: 'No Bright Data credentials configured. Set BRIGHTDATA_USER and BRIGHTDATA_PASS env vars.',
+        zone: zoneId,
+        pool: 'brightdata',
+      });
+    }
+  }
+
+  const result = await checkProxyHealth(zoneId);
+  fileCache.delete(PROXY_HEALTH_FILE);
+
+  if (isIPRoyal) {
     return res.json({ ...result, zone: zoneId, pool: 'iproyal' });
   }
 
-  const BRIGHTDATA_HOST = process.env.BRIGHTDATA_HOST || 'brd.superproxy.io';
-  const BRIGHTDATA_PORT = process.env.BRIGHTDATA_PORT || '33335';
-  const BRIGHTDATA_USER = process.env.BRIGHTDATA_USER || '';
-  const BRIGHTDATA_PASS = process.env.BRIGHTDATA_PASS || '';
-
-  if (!BRIGHTDATA_USER || !BRIGHTDATA_PASS) {
-    return res.json({ healthy: false, latency: 0, error: 'No Bright Data credentials configured. Set BRIGHTDATA_USER and BRIGHTDATA_PASS env vars.' });
-  }
-
-  // Web Unlocker doesn't use country zones - single global zone
-  const proxyServer = `https://${BRIGHTDATA_HOST}:${BRIGHTDATA_PORT}`;
-  const proxyUser = BRIGHTDATA_USER; // Already includes zone in username
-
-  const start = Date.now();
-  try {
-    const { chromium } = await import('playwright-extra');
-    const StealthPlugin = (await import('puppeteer-extra-plugin-stealth')).default;
-    // @ts-ignore
-    chromium.use(StealthPlugin());
-
-    const certPath = path.join(rootDir, 'config', 'brightdata', 'New SSL certifcate - MUST BE USED WITH PORT 33335', 'BrightData SSL certificate (port 33335).crt');
-
-    const browser = await chromium.launch({
-      headless: true,
-      proxy: { server: proxyServer, username: proxyUser, password: BRIGHTDATA_PASS },
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--ignore-certificate-errors',
-        ...(fs.existsSync(certPath) ? [`--ca-file=${certPath}`] : []),
-      ],
-    });
-
-    let content: string | null = null;
-    try {
-      const page = await browser.newPage();
-      await page.goto('https://ipinfo.io/json', { timeout: 15000, waitUntil: 'domcontentloaded' });
-      content = await page.textContent('body');
-    } finally {
-      await browser.close().catch(() => {});
-    }
-    const latency = Date.now() - start;
-
-    let geo: any = {};
-    try { geo = JSON.parse(content || '{}'); } catch {}
-
-    // Update health file
-    const zones = [
-      { id: 'web_unlocker', label: 'Web Unlocker', country: 'global' },
-    ];
-    let healthData = getCachedJson<any[]>(PROXY_HEALTH_FILE, []);
-    const existing = healthData.find((z: any) => z.id === 'web_unlocker');
-    if (existing) {
-      existing.healthy = true;
-      existing.failCount = 0;
-      existing.latency = latency;
-      existing.lastChecked = Date.now();
-    } else {
-      const z = zones.find(z => z.id === 'web_unlocker');
-      if (z) healthData.push({ id: z.id, label: z.label, country: z.country, healthy: true, failCount: 0, latency, lastChecked: Date.now() });
-    }
-    try { fs.writeFileSync(PROXY_HEALTH_FILE, JSON.stringify(healthData, null, 2)); } catch {}
-
-    res.json({
-      healthy: true,
-      latency,
-      geo,
-      certValid: fs.existsSync(certPath),
-      proxyServer,
-      zone: zoneId,
-    });
-  } catch (e: any) {
-    const latency = Date.now() - start;
-    // Mark zone unhealthy in health file
-    let healthData = getCachedJson<any[]>(PROXY_HEALTH_FILE, []);
-    const existing = healthData.find((z: any) => z.id === zoneId);
-    if (existing) {
-      existing.failCount = (existing.failCount || 0) + 1;
-      if (existing.failCount >= 3) existing.healthy = false;
-    }
-    try { fs.writeFileSync(PROXY_HEALTH_FILE, JSON.stringify(healthData, null, 2)); } catch {}
-
-    res.json({ healthy: false, latency, error: e.message, certValid: false });
-  }
+  const certPath = path.join(
+    rootDir,
+    'config',
+    'brightdata',
+    'New SSL certifcate - MUST BE USED WITH PORT 33335',
+    'BrightData SSL certificate (port 33335).crt'
+  );
+  return res.json({
+    ...result,
+    certValid: fs.existsSync(certPath),
+    zone: zoneId,
+    pool: 'brightdata',
+  });
 });
 
 // IPRoyal pool diagnostics — no credentials leaked, shape only.
@@ -1901,6 +1855,7 @@ app.get('/api/proxy/pool', (_req, res) => {
     endpoints: endpoints.map(e => ({
       id: e.id,
       label: e.label,
+      country: e.country,
       host: e.host,
       port: e.port,
       username: `${e.username.slice(0, 4)}…`, // mask — never leak full proxy user
@@ -1913,11 +1868,17 @@ app.get('/api/proxy/pool', (_req, res) => {
 });
 
 // Hot-reload the IPRoyal pool from a posted endpoint list (or re-read env).
-// Used by ops after credential rotation — no restart required.
+// Updates process.env.IPROYAL_ENDPOINTS so newly spawned worker subprocesses
+// inherit the rotated pool without requiring a server restart.
 app.post('/api/proxy/pool/reload', (req, res) => {
-  const raw = req.body.raw || process.env.IPROYAL_ENDPOINTS || '';
+  const hasExplicitRaw = req.body && typeof req.body.raw === 'string';
+  const raw = hasExplicitRaw ? req.body.raw : (process.env.IPROYAL_ENDPOINTS || '');
   try {
-    const refreshed = reloadIPRoyalPool(raw);
+    if (hasExplicitRaw) {
+      process.env.IPROYAL_ENDPOINTS = raw;
+    }
+    const refreshed = reloadIPRoyalPool(hasExplicitRaw ? raw : undefined);
+    fileCache.delete(PROXY_HEALTH_FILE);
     res.json({
       ok: true,
       poolSize: refreshed.length,
@@ -2518,11 +2479,26 @@ app.get('/api/mobile/summary', (req, res) => {
       status: isPpsrRunning ? 'running' : 'ready',
       totalChecked: ppsrResults.length,
     },
-    proxy: {
-      enabled: true,
-      healthy: true,
-      latencyMs: 34,
-    },
+    proxy: (() => {
+      const royal = getIPRoyalEndpoints();
+      const bdConfigured = !!(process.env.BRIGHTDATA_USER && process.env.BRIGHTDATA_PASS);
+      const activePool = royal.length > 0
+        ? royal
+        : (bdConfigured ? getPoolProxyZones().filter(z => !z.id.startsWith('iproyal_')) : []);
+      const healthyCount = activePool.filter(z => z.healthy).length;
+      const measured = activePool.filter(z => z.latency > 0);
+      const avgLatency = measured.length > 0
+        ? Math.round(measured.reduce((sum, z) => sum + z.latency, 0) / measured.length)
+        : 0;
+      return {
+        enabled: proxyEnabledState,
+        configured: royal.length > 0 || bdConfigured,
+        healthy: activePool.length > 0 && healthyCount > 0,
+        healthyCount,
+        poolSize: activePool.length,
+        latencyMs: avgLatency,
+      };
+    })(),
     attentionInbox,
   });
 });

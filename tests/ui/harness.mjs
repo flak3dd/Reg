@@ -14,9 +14,15 @@ export function check(name, pass, detail = '') {
 }
 
 export function readPassword() {
-  const env = fs.readFileSync('.env', 'utf8');
-  const m = env.match(/^LOGIN_PASSWORD=(.*)$/m);
-  return m ? m[1].replace(/^"|"$/g, '') : '';
+  // The dev server runs from rego-ppsr-dashboard-standalone/ and loads that
+  // directory's .env; fall back to the repo-root .env for standalone runs.
+  for (const f of ['rego-ppsr-dashboard-standalone/.env', '.env']) {
+    try {
+      const m = fs.readFileSync(f, 'utf8').match(/^LOGIN_PASSWORD=(.*)$/m);
+      if (m) return m[1].replace(/^"|"$/g, '');
+    } catch { /* file missing — try next */ }
+  }
+  return '';
 }
 
 export async function launch() {

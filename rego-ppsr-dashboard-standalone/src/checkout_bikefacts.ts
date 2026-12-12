@@ -45,11 +45,12 @@ import {
   extractCardFromLine,
   capCardholderName,
   maskPan,
-  liveCardVaultFile,
   tryFillFieldInPageOrFrames,
   trySelectOptionInPageOrFrames,
   tryCheckboxInPageOrFrames,
   tryClickInPageOrFrames,
+  appendLiveCardToVault,
+  appendDeadCardToPpsrList,
 } from './checkout_helpers.js';
 import { classifyCheckoutOutcome, isStillOnPaymentForm } from './seams.js';
 import { getPageText } from './checkout_helpers.js';
@@ -336,51 +337,24 @@ export function mapBikefactsPageOutcome(
 }
 
 // --- Vault -------------------------------------------------------------------------
-const deadListFile = path.join(rootDir, 'ppsr', 'input_cards.txt');
 
 export function appendDeadCard(card: NormalizedBikefactsCard): boolean {
-  const line = `${card.card_number}|${card.expiry_month}|${card.expiry_year}|${card.cvv}`;
-  try {
-    let existing: string[] = [];
-    if (fs.existsSync(deadListFile)) {
-      existing = fs.readFileSync(deadListFile, 'utf8').split('\n').filter(Boolean);
-    }
-    if (existing.some(l => l.trim() === line)) return false;
-    const dir = path.dirname(deadListFile);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(deadListFile, line + '\n');
-    log(`Card ****${card.card_number.slice(-4)} moved to dead list (bikefacts)`, 'warning');
-    return true;
-  } catch (err: any) {
-    log(`Failed to write dead list: ${err.message}`, 'error');
-    return false;
-  }
+  const added = appendDeadCardToPpsrList(card);
+  if (added) log(`Card ****${card.card_number.slice(-4)} moved to dead list (bikefacts)`, 'warning');
+  return added;
 }
 
 export function recordLiveCard(card: NormalizedBikefactsCard) {
-  try {
-    if (card.card_number.length < 13) return;
-    let vault: any[] = [];
-    if (fs.existsSync(liveCardVaultFile)) {
-      try { vault = JSON.parse(fs.readFileSync(liveCardVaultFile, 'utf8')); } catch {}
-    }
-    if (vault.some((c: any) => c.card_number === card.card_number)) return;
-    vault.push({
-      card_number: card.card_number,
-      card_last4: card.card_number.slice(-4),
-      expiry_month: card.expiry_month,
-      expiry_year: card.expiry_year,
-      cvv: card.cvv || '',
-      cardholder_name: card.cardholder_name || 'Cardholder',
-      source_plate: 'BIKEFACTS',
-      verified_at: new Date().toISOString(),
-      details: 'BikeFacts report purchase — card worked',
-    });
-    fs.writeFileSync(liveCardVaultFile, JSON.stringify(vault, null, 2));
-    log(`Card ****${card.card_number.slice(-4)} saved to live card vault (bikefacts)`, 'success');
-  } catch (err: any) {
-    log(`Failed to write live card vault: ${err.message}`, 'error');
-  }
+  const added = appendLiveCardToVault({
+    card_number: card.card_number,
+    expiry_month: card.expiry_month,
+    expiry_year: card.expiry_year,
+    cvv: card.cvv,
+    cardholder_name: card.cardholder_name,
+    source_plate: 'BIKEFACTS',
+    details: 'BikeFacts report purchase — card worked',
+  });
+  if (added) log(`Card ****${card.card_number.slice(-4)} saved to live card vault (bikefacts)`, 'success');
 }
 // --- playwright helpers (module-local) ---
 // --- Sweep remaining empty text inputs (best-effort safety net) ----------------

@@ -1,5 +1,6 @@
 /**
- * Checkout helpers extracted for unit testing without loading Playwright/browser stack.
+ * Shared card-logging helpers for unit testing without loading Playwright/browser stack.
+ * Provides file-system-backed vault and dead-list operations used by multiple checkout lanes.
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -27,6 +28,12 @@ export const ppsrCardsFile = path.join(rootDir, 'ppsr', 'input_cards.txt');
 /** Written by /api/checkout/retest — skip no-pay plates until payment found, then stop. */
 export const retestModeFile = path.join(dataDir, 'wa_retest_mode.json');
 
+/**
+ * Canonical path to the shared PPSR dead-card list (ppsr/input_cards.txt).
+ * Exported so checkout modules and tests can reference the same absolute path without
+ * re-resolving `path.join(rootDir, 'ppsr', 'input_cards.txt')` independently.
+ */
+export const ppsrDeadListFile = path.join(rootDir, 'ppsr', 'input_cards.txt');
 
 /** Last 4 digits of a PAN (digits only). */
 export function cardLast4(pan: string | undefined | null): string {
@@ -695,6 +702,82 @@ export function writeJsonFile(filePath: string, data: unknown): void {
   fs.writeFileSync(tmp, JSON.stringify(data));
   fs.renameSync(tmp, filePath);
 }
+
+/**
+ * Append a live card to the shared live card vault (data/live_card_vault.json).
+ * Deduped on `card_number`. Returns true when a new entry was added, false when the
+ * card was already present or the PAN is too short to be usable (<13 digits).
+ */
+export function appendLiveCardToVault(entry: {
+  card_number: string;
+  expiry_month?: string;
+  expiry_year?: string;
+  cvv?: string;
+  cardholder_name?: string;
+  source_plate?: string;
+  details?: string;
+}): boolean {
+  const num = String(entry.card_number || '').replace(/\D/g, '');
+  if (num.length < 13) return false;
+  let vault: any[] = [];
+  try {
+    if (fs.existsSync(liveCardVaultFile)) {
+      const parsed = JSON.parse(fs.readFileSync(liveCardVaultFile, 'utf8'));
+      if (Array.isArray(parsed)) vault = parsed;
+    }
+  } catch {}
+  if (vault.some((c: any) => c.card_number === num)) return false;
+  vault.push({
+    card_number: num,
+    card_last4: num.slice(-4),
+    expiry_month: String(entry.expiry_month ?? ''),
+    expiry_year: String(entry.expiry_year ?? ''),
+    cvv: entry.cvv || '',
+    cardholder_name: capCardholderName(entry.cardholder_name || 'Cardholder'),
+    source_plate: entry.source_plate || 'UNKNOWN',
+    verified_at: new Date().toISOString(),
+    details: entry.details || '',
+  });
+  try {
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(liveCardVaultFile, JSON.stringify(vault, null, 2));
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Append a dead card to the shared PPSR dead list (ppsr/input_cards.txt) as a
+ * `pan|mm|yy|cvv` pipe line. Deduped on the full trimmed line. Returns true when a
+ * new line was appended, false when the card was already present.
+ */
+export function appendDeadCardToPpsrList(card: {
+  card_number: string;
+  expiry_month: string;
+  expiry_year: string;
+  cvv?: string;
+}): boolean {
+  const num = String(card.card_number || '').replace(/\s/g, '');
+  if (!num) return false;
+  const line = `${num}|${card.expiry_month}|${card.expiry_year}|${card.cvv || ''}`;
+  let existing: string[] = [];
+  try {
+    if (fs.existsSync(ppsrDeadListFile)) {
+      existing = fs.readFileSync(ppsrDeadListFile, 'utf8').split('\n').filter(Boolean);
+    }
+  } catch {}
+  if (existing.some((l) => l.trim() === line)) return false;
+  try {
+    const dir = path.dirname(ppsrDeadListFile);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(ppsrDeadListFile, line + '\n');
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 
 const LOG_ROTATE_BYTES = 2_500_000;
 const LOG_KEEP_BYTES = 1_000_000;
