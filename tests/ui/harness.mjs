@@ -14,9 +14,8 @@ export function check(name, pass, detail = '') {
 }
 
 export function readPassword() {
-  // The dev server runs from rego-ppsr-dashboard-standalone/ and loads that
-  // directory's .env; fall back to the repo-root .env for standalone runs.
-  for (const f of ['rego-ppsr-dashboard-standalone/.env', '.env']) {
+  // The dev server runs from the repo root and loads its .env.
+  for (const f of ['.env']) {
     try {
       const m = fs.readFileSync(f, 'utf8').match(/^LOGIN_PASSWORD=(.*)$/m);
       if (m) return m[1].replace(/^"|"$/g, '');

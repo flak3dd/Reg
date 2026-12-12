@@ -1,5 +1,6 @@
 /**
- * Checkout helpers extracted for unit testing without loading Playwright/browser stack.
+ * Shared card-logging helpers for unit testing without loading Playwright/browser stack.
+ * Provides file-system-backed vault and dead-list operations used by multiple checkout lanes.
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -27,6 +28,12 @@ export const ppsrCardsFile = path.join(rootDir, 'ppsr', 'input_cards.txt');
 /** Written by /api/checkout/retest — skip no-pay plates until payment found, then stop. */
 export const retestModeFile = path.join(dataDir, 'wa_retest_mode.json');
 
+/**
+ * Canonical path to the shared PPSR dead-card list (ppsr/input_cards.txt).
+ * Exported so checkout modules and tests can reference the same absolute path without
+ * re-resolving `path.join(rootDir, 'ppsr', 'input_cards.txt')` independently.
+ */
+export const ppsrDeadListFile = path.join(rootDir, 'ppsr', 'input_cards.txt');
 
 /** Last 4 digits of a PAN (digits only). */
 export function cardLast4(pan: string | undefined | null): string {
@@ -142,6 +149,125 @@ export function luhnValid(pan: string): boolean {
   }
   return sum % 10 === 0;
 }
+
+/**
+ * Known card issuer patterns for type detection.
+ */
+interface CardTypePattern {
+  type: string;
+  patterns: RegExp[];
+  lengths: number[];
+}
+
+const CARD_TYPE_PATTERNS: CardTypePattern[] = [
+  { type: 'Visa', patterns: [/^4/], lengths: [13, 16, 19] },
+  { type: 'MasterCard', patterns: [/^5[1-5]/, /^2[2-7]/], lengths: [16, 19] },
+  { type: 'AmericanExpress', patterns: [/^3[47]/], lengths: [15] },
+  { type: 'Discover', patterns: [/^6(?:011|5)/, /^622(?:12[6-9]|1[3-9][0-9]|[2-8][0-9]{2}|9[0-1][0-9]|92[0-5])/], lengths: [16, 19] },
+  { type: 'DinersClub', patterns: [/^3(?:0[0-5]|[68])/], lengths: [14, 16, 19] },
+  { type: 'JCB', patterns: [/^35(?:2[89]|[3-8])/], lengths: [16, 19] },
+  { type: 'UnionPay', patterns: [/^62/], lengths: [16, 17, 18, 19] },
+  { type: 'Maestro', patterns: [/^(?:5[06-8]|6[37])/], lengths: [12, 13, 14, 15, 16, 17, 18, 19] },
+];
+
+/**
+ * Detect card type from PAN using issuer patterns.
+ */
+export function detectCardType(pan: string): string | null {
+  const digits = pan.replace(/\s/g, '');
+  for (const cardType of CARD_TYPE_PATTERNS) {
+    for (const pattern of cardType.patterns) {
+      if (pattern.test(digits)) {
+        if (cardType.lengths.includes(digits.length)) {
+          return cardType.type;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Comprehensive card validation with type detection and Luhn check.
+ */
+export interface CardValidationResult {
+  valid: boolean;
+  cardType: string | null;
+  luhnValid: boolean;
+  plausibleIssuer: boolean;
+  lengthValid: boolean;
+  digitsOnly: boolean;
+  errors: string[];
+  suggestions: string[];
+}
+
+export function validateCardNumber(pan: string): CardValidationResult {
+  const digits = pan.replace(/\s/g, '');
+  const errors: string[] = [];
+  const suggestions: string[] = [];
+
+  // Check for non-digit characters (excluding spaces)
+  const hasInvalidChars = /[^\d\s]/.test(pan);
+  if (hasInvalidChars) {
+    errors.push('Card number contains invalid characters');
+  }
+
+  // Check length
+  const length = digits.length;
+  const lengthValid = length >= 12 && length <= 19;
+  if (!lengthValid) {
+    errors.push(`Card number length must be 12-19 digits (got ${length})`);
+  }
+
+  // Check if digits only (after removing spaces)
+  const digitsOnly = /^\d+$/.test(digits);
+  if (!digitsOnly && length > 0) {
+    errors.push('Card number should contain only digits');
+  }
+
+  // Detect card type
+  const cardType = detectCardType(pan);
+
+  // Luhn check
+  const luhnValidResult = luhnValid(pan);
+
+  // Plausible issuer check
+  const plausibleIssuer = plausibleIin(pan);
+
+  // Type-specific validation
+  if (cardType === 'AmericanExpress' && length !== 15) {
+    errors.push('American Express cards should have 15 digits');
+  }
+
+  if (!luhnValidResult && length >= 12) {
+    errors.push('Card number fails Luhn algorithm check');
+    suggestions.push('Check for typos in the card number');
+    suggestions.push('Try re-entering the card number');
+  }
+
+  const valid = errors.length === 0 && luhnValidResult;
+
+  return {
+    valid,
+    cardType,
+    luhnValid: luhnValidResult,
+    plausibleIssuer,
+    lengthValid,
+    digitsOnly,
+    errors,
+    suggestions,
+  };
+}
+
+export function getSupportedCardTypes(): { type: string; patterns: string[]; lengths: number[] }[] {
+  return CARD_TYPE_PATTERNS.map(t => ({
+    type: t.type,
+    patterns: t.patterns.map(p => p.toString()),
+    lengths: t.lengths,
+  }));
+}
+
+
 
 /** Plausible issuer prefix (Visa 4, Mastercard 51-55 / 2-series, Amex 34/37, Discover/UnionPay 6). */
 function plausibleIin(pan: string): boolean {
@@ -576,6 +702,82 @@ export function writeJsonFile(filePath: string, data: unknown): void {
   fs.writeFileSync(tmp, JSON.stringify(data));
   fs.renameSync(tmp, filePath);
 }
+
+/**
+ * Append a live card to the shared live card vault (data/live_card_vault.json).
+ * Deduped on `card_number`. Returns true when a new entry was added, false when the
+ * card was already present or the PAN is too short to be usable (<13 digits).
+ */
+export function appendLiveCardToVault(entry: {
+  card_number: string;
+  expiry_month?: string;
+  expiry_year?: string;
+  cvv?: string;
+  cardholder_name?: string;
+  source_plate?: string;
+  details?: string;
+}): boolean {
+  const num = String(entry.card_number || '').replace(/\D/g, '');
+  if (num.length < 13) return false;
+  let vault: any[] = [];
+  try {
+    if (fs.existsSync(liveCardVaultFile)) {
+      const parsed = JSON.parse(fs.readFileSync(liveCardVaultFile, 'utf8'));
+      if (Array.isArray(parsed)) vault = parsed;
+    }
+  } catch {}
+  if (vault.some((c: any) => c.card_number === num)) return false;
+  vault.push({
+    card_number: num,
+    card_last4: num.slice(-4),
+    expiry_month: String(entry.expiry_month ?? ''),
+    expiry_year: String(entry.expiry_year ?? ''),
+    cvv: entry.cvv || '',
+    cardholder_name: capCardholderName(entry.cardholder_name || 'Cardholder'),
+    source_plate: entry.source_plate || 'UNKNOWN',
+    verified_at: new Date().toISOString(),
+    details: entry.details || '',
+  });
+  try {
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(liveCardVaultFile, JSON.stringify(vault, null, 2));
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Append a dead card to the shared PPSR dead list (ppsr/input_cards.txt) as a
+ * `pan|mm|yy|cvv` pipe line. Deduped on the full trimmed line. Returns true when a
+ * new line was appended, false when the card was already present.
+ */
+export function appendDeadCardToPpsrList(card: {
+  card_number: string;
+  expiry_month: string;
+  expiry_year: string;
+  cvv?: string;
+}): boolean {
+  const num = String(card.card_number || '').replace(/\s/g, '');
+  if (!num) return false;
+  const line = `${num}|${card.expiry_month}|${card.expiry_year}|${card.cvv || ''}`;
+  let existing: string[] = [];
+  try {
+    if (fs.existsSync(ppsrDeadListFile)) {
+      existing = fs.readFileSync(ppsrDeadListFile, 'utf8').split('\n').filter(Boolean);
+    }
+  } catch {}
+  if (existing.some((l) => l.trim() === line)) return false;
+  try {
+    const dir = path.dirname(ppsrDeadListFile);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(ppsrDeadListFile, line + '\n');
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 
 const LOG_ROTATE_BYTES = 2_500_000;
 const LOG_KEEP_BYTES = 1_000_000;

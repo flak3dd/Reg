@@ -698,8 +698,20 @@ def run_single_card(
         csc=csc
     )
 
-    r = search_vin(search_vin_val, search_email, card, headless=headless)
-    _save_results([r], [card])
+    try:
+        r = search_vin(search_vin_val, search_email, card, headless=headless)
+        _save_results([r], [card])
+    except Exception as e:
+        r = SearchResult(
+            vin=search_vin_val,
+            success=False,
+            raw_text="",
+            interests=[],
+            stolen=None,
+            written_off=None,
+            error=f"PPSR search crashed: {e}",
+        )
+        _save_results([r], [card])
 
     res_dict = {
         "vin": r.vin,
