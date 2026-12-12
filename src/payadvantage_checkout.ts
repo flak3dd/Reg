@@ -31,7 +31,8 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import {
   extractCardFromLine,
   capCardholderName,
-  liveCardVaultFile,
+  appendLiveCardToVault,
+  appendDeadCardToPpsrList,
 } from './checkout_helpers.js';
 import { lookupBin, extractBin } from './bin_lookup.js';
 
@@ -560,60 +561,28 @@ export async function checkCardWithPayAdvantage(
 
 // --- Vault -------------------------------------------------------------------------
 
-/** Dead list (ppsr/input_cards.txt) — pan|mm|yy|cvv lines, shared with PPSR. */
-const deadListFile = path.join(rootDir, 'ppsr', 'input_cards.txt');
-
 /** Append a dead card to the dead list (deduped). Mirrors checkout.ts routing. */
 export function appendDeadCard(card: NormalizedPaCard): boolean {
-  const line = `${card.card_number}|${card.expiry_month}|${card.expiry_year}|${card.cvv}`;
-  try {
-    let existing: string[] = [];
-    if (fs.existsSync(deadListFile)) {
-      existing = fs.readFileSync(deadListFile, 'utf8').split('\n').filter(Boolean);
-    }
-    if (existing.some(l => l.trim() === line)) return false;
-    const dir = path.dirname(deadListFile);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(deadListFile, line + '\n');
-    log(`Card ****${card.card_number.slice(-4)} moved to dead list (ppsr)`, 'warning');
-    return true;
-  } catch (err: any) {
-    log(`Failed to write dead list: ${err.message}`, 'error');
-    return false;
-  }
+  const added = appendDeadCardToPpsrList(card);
+  if (added) log(`Card ****${card.card_number.slice(-4)} moved to dead list (ppsr)`, 'warning');
+  return added;
 }
 
 /** Append an approved card to the shared live card vault (data/live_card_vault.json). */
 export function recordLiveCard(card: NormalizedPaCard) {
-  try {
-    if (card.card_number.length < 13) return;
-
-    let vault: any[] = [];
-    if (fs.existsSync(liveCardVaultFile)) {
-      try {
-        vault = JSON.parse(fs.readFileSync(liveCardVaultFile, 'utf8'));
-      } catch {}
-    }
-    if (vault.some((c: any) => c.card_number === card.card_number)) return;
-
-    vault.push({
-      card_number: card.card_number,
-      card_last4: card.card_number.slice(-4),
-      expiry_month: card.expiry_month,
-      expiry_year: card.expiry_year,
-      cvv: card.cvv || '',
-      cardholder_name: card.cardholder_name || 'Cardholder',
-      source_plate: 'PAYADVANTAGE',
-      verified_at: new Date().toISOString(),
-      details: 'Pay Advantage API card check',
-    });
-    fs.writeFileSync(liveCardVaultFile, JSON.stringify(vault, null, 2));
-    log(`Card ****${card.card_number.slice(-4)} saved to live card vault (payadvantage)`, 'success');
-  } catch (err: any) {
-    log(`Failed to write live card vault: ${err.message}`, 'error');
-  }
+  const added = appendLiveCardToVault({
+    card_number: card.card_number,
+    expiry_month: card.expiry_month,
+    expiry_year: card.expiry_year,
+    cvv: card.cvv,
+    cardholder_name: card.cardholder_name,
+    source_plate: 'PAYADVANTAGE',
+    details: 'Pay Advantage API card check',
+  });
+  if (added) log(`Card ****${card.card_number.slice(-4)} saved to live card vault (payadvantage)`, 'success');
 }
 
+// --- Batch worker --------------------------------------------------------------------
 // --- Batch worker --------------------------------------------------------------------
 
 function loadPaCardQueue(): NormalizedPaCard[] {

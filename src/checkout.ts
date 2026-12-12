@@ -26,6 +26,8 @@ import {
   termConfigFile,
   liveCardVaultFile,
   ppsrCardsFile,
+  appendLiveCardToVault,
+  appendDeadCardToPpsrList,
   checkoutResultsDir,
   scannerResultsDir,
   isFastMode,
@@ -87,28 +89,15 @@ function routeCardAfterCheckout(
       verified_at: new Date().toISOString(),
     };
 
-    let vault: any[] = [];
-    if (fs.existsSync(liveCardVaultFile)) {
-      try { vault = JSON.parse(fs.readFileSync(liveCardVaultFile, 'utf8')); } catch {}
-    }
-
-    // Avoid duplicates (same card number)
-    if (vault.some(c => c.card_number === num)) {
-      logger(`Card ****${num.slice(-4)} already in vault, skipping duplicate`, 'debug', { indent: 2 });
-      return;
-    }
-
-    vault.push(vaultEntry);
-    writeJsonFile(liveCardVaultFile, vault);
-    logger(`Card ****${num.slice(-4)} routed to LIVE CARD VAULT (verified on plate ${plate})`, 'success', { indent: 2 });
-
   } else if (status === 'FAILED' || status === 'SUBMIT_NOT_CONFIRMED') {
     // Dead card — append to PPSR input_cards.txt for $2 confirmation search
-    const ppsrLine = `${num}|${mm}|${yy}|${cvv}`;
-    // Dedup: check if card already in PPSR queue before appending
-    const existingPpsr = fs.existsSync(ppsrCardsFile) ? fs.readFileSync(ppsrCardsFile, 'utf-8').split('\n').filter(Boolean) : [];
-    if (!existingPpsr.some(l => l.trim() === ppsrLine)) {
-      fs.appendFileSync(ppsrCardsFile, ppsrLine + '\n');
+    const addedDead = appendDeadCardToPpsrList({
+      card_number: num,
+      expiry_month: mm,
+      expiry_year: yy,
+      cvv,
+    });
+    if (addedDead) {
       logger(`Card ****${num.slice(-4)} routed to PPSR (dead — status: ${status}, plate: ${plate})`, 'warning', { indent: 2 });
     } else {
       logger(`Card ****${num.slice(-4)} already in PPSR queue, skipping duplicate`, 'debug', { indent: 2 });

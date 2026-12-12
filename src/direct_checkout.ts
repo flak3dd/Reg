@@ -19,7 +19,7 @@ import {
   maskPan,
   extractCardFromLine,
   fillCardDetails,
-  liveCardVaultFile,
+  appendLiveCardToVault,
   dataDir,
   screenshotsDir,
   type ExtractedCard,
@@ -128,39 +128,18 @@ function log(msg: string, level: 'info' | 'success' | 'warning' | 'error' = 'inf
 
 /** Append an approved card to live card vault safely */
 export function recordLiveCard(card: ExtractedCard, target: string, extraNote: string = '') {
-  try {
+  const added = appendLiveCardToVault({
+    card_number: card.card_number,
+    expiry_month: card.expiry_month.padStart(2, '0'),
+    expiry_year: card.expiry_year.length === 4 ? card.expiry_year.slice(2) : card.expiry_year,
+    cvv: card.cvv || '',
+    cardholder_name: card.cardholder_name || 'Cardholder',
+    source_plate: `DIRECT_${target.toUpperCase()}`,
+    details: extraNote || undefined,
+  });
+  if (added) {
     const num = card.card_number.replace(/\D/g, '');
-    if (num.length < 13) return;
-
-    let vault: any[] = [];
-    if (fs.existsSync(liveCardVaultFile)) {
-      try {
-        vault = JSON.parse(fs.readFileSync(liveCardVaultFile, 'utf8'));
-      } catch {}
-    }
-
-    if (vault.some((c: any) => c.card_number === num)) {
-      log(`Card ****${num.slice(-4)} already in vault, skipping duplicate`, 'info');
-      return;
-    }
-
-    const entry = {
-      card_number: num,
-      card_last4: num.slice(-4),
-      expiry_month: card.expiry_month.padStart(2, '0'),
-      expiry_year: card.expiry_year.length === 4 ? card.expiry_year.slice(2) : card.expiry_year,
-      cvv: card.cvv || '',
-      cardholder_name: card.cardholder_name || 'Cardholder',
-      source_plate: `DIRECT_${target.toUpperCase()}`,
-      verified_at: new Date().toISOString(),
-      details: extraNote || undefined,
-    };
-
-    vault.push(entry);
-    fs.writeFileSync(liveCardVaultFile, JSON.stringify(vault, null, 2));
     log(`Card ****${num.slice(-4)} SAVED TO LIVE CARD VAULT (${target})`, 'success');
-  } catch (err: any) {
-    log(`Failed to write to live card vault: ${err.message}`, 'error');
   }
 }
 
